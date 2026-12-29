@@ -235,6 +235,53 @@ func runChecks() throws {
     repeated.facts = "样例账本已经备好，仍然缺少纸张。"
     let included = "请核对下周用料。" + repeated.facts + "只列出缺口。"
     verify(Evidence.join(included, to: repeated) == included, "avoid duplicate original paragraph")
+    let words = Request("  请帮我写一句。\n📝\n")
+    verify(
+        ReviewGuide.original(words, questions: []).body.utf8.elementsEqual(words.input.utf8),
+        "verbatim action keeps leading spaces and newline")
+    var reviewRequest = Request("写一个工作汇报")
+    reviewRequest.facts = "日程尚未定。"
+    reviewRequest.decisions = ["audience": "组内"]
+    let note = ReviewGuide.original(reviewRequest, questions: Rules.questions(reviewRequest))
+    verify(
+        note.body.hasPrefix(reviewRequest.input) && note.body.contains(reviewRequest.facts)
+            && note.body.contains("组内"),
+        "review keeps evidence and decisions")
+    verify(
+        !note.body.contains("负责人") && !note.body.contains("外部读者"),
+        "verbatim action does not promote unconfirmed options")
+    verify(ReviewGuide.prompts(Request("把两个数相加，答复十四。")).isEmpty, "review stays quiet for clear input")
+    verify(
+        ReviewGuide.prompts(Request("名单里有30人，其中5人完成了，完成率如何？")).first?.contains("比例") == true,
+        "avoid turning an answerable calculation into a gate")
+    verify(ReviewGuide.prompts(Request("说明合格标准，每台设备都要验收。")).first?.contains("单件") == true, "per-unit rule and total")
+    verify(ReviewGuide.prompts(Request("我最喜欢哑光纸，想做书签。")).count == 1, "explicit preference")
+    verify(
+        ReviewGuide.prompts(Request("请求超时，重新发送后出现两个订单，看看怎么排查。")).first?.contains("首次请求") == true,
+        "retry evidence reminder")
+    var selectionSource = Request("请整理本季度情况")
+    selectionSource.facts = "本次不要修改数据库。"
+    selectionSource.guidance = "保留原有小标题"
+    selectionSource.decisions["audience"] = "甲组"
+    let selectedOnly = Submission(
+        selectionSource, questions: [], material: false, preference: false, decisions: false)
+    verify(
+        selectedOnly.matches(selectionSource, questions: []) && selectedOnly.omitted.count == 3,
+        "original and omitted categories")
+    verify(
+        !selectedOnly.preview.contains("甲组") && selectedOnly.message?.contains(selectionSource.facts) == false,
+        "hidden fields never appear in outgoing text")
+    let brief = Advice("写一篇季度小结。", explanation: "精简", interpretation: "总结", model: "fixture")
+    let reviewed = try selectedOnly.reviewed(brief)
+    verify(
+        reviewed.body == brief.body && reviewed.explanation.contains("未发送补充材料、选择记录、表达偏好"),
+        "omissions visible outside the body")
+    let againstScope = Advice("立即修改数据库。", explanation: "模拟", interpretation: "模拟")
+    verify((try? selectedOnly.reviewed(againstScope)) == nil, "withholding material never grants a forbidden action")
+    selectionSource.facts = "本次换成另一个任务。"
+    verify(
+        !selectedOnly.matches(selectionSource, questions: []),
+        "a confirmation cannot be reused when the source changes")
     let eventOriginal = "写给值班同事的简短排查建议，不讨论修改。"
     var event = Request(eventOriginal)
     event.facts = "  只按了一次确定，记录里有两次请求。故障出现次数未知。\n备注：A\tB\n"

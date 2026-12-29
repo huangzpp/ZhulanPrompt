@@ -635,6 +635,21 @@ final class Desk: ObservableObject {
         if manual { toast("有些选项需要你单独选择，也可以跳过") }
         if outstanding.isEmpty { finishLocal() }
     }
+    var canUseOriginal: Bool {
+        guard request.kind == .compose, request.output == .general, !dirty, !loading, privacy != .credential,
+            let result
+        else { return false }
+        guard result.body != request.input || !request.facts.isEmpty || !request.decisions.isEmpty else {
+            return false
+        }
+        return result.body != ReviewGuide.original(request, questions: questions).body
+    }
+    func useOriginal() {
+        guard canUseOriginal else { return }
+        publish(ReviewGuide.original(request, questions: questions))
+        notice = ""
+        editorSession = UUID()
+    }
     func reformat(_ output: Output) {
         guard request.output != output else { return }
         request.output = output
@@ -655,7 +670,7 @@ final class Desk: ObservableObject {
         let oldSupplement = previousSupplements.remove(at: i)
         let last = previousBodies.remove(at: i)
         let restored = previousSettings.remove(at: i)
-        if !current.trim.isEmpty && current != last {
+        if !current.trim.isEmpty && (current != last || keep != restored || latest != oldSupplement) {
             previousBodies.append(current)
             previousSettings.append(keep)
             previousSupplements.append(latest)
@@ -686,6 +701,7 @@ final class Desk: ObservableObject {
         result?.explanation = "已恢复所选版本。请对照原话核对选择和操作范围。"
         result?.model = nil
         result?.usage = nil
+        notice = ""
         editorSession = UUID()
         save()
     }
@@ -710,6 +726,14 @@ final class Desk: ObservableObject {
         guard !loading else { return }
         modal = nil
         error = ""
+        guard selected.matches(request, questions: questions) else {
+            error = "需求或选择已变化。请重新核对后再发送。"
+            return
+        }
+        guard privacy == .normal && !incompletePrivateInput else {
+            error = ModelProblem.privacy.localizedDescription
+            return
+        }
         let source = request
         let snapshot = selected.request
         let custom = selected.custom
@@ -734,7 +758,10 @@ final class Desk: ObservableObject {
                         return
                     }
                     switch response {
-                    case .success(let advice): self.publish(advice)
+                    case .success(let advice):
+                        do { self.publish(try selected.reviewed(advice)) } catch {
+                            self.error = error.localizedDescription
+                        }
                     case .failure(let error): self.error = error.localizedDescription
                     }
                 }

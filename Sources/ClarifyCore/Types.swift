@@ -292,7 +292,8 @@ public enum Privacy: String {
         guard !text.isEmpty else { return false }
         let hasAt = text.utf8.contains(64)
         guard
-            hasAt || text.contains(":") || text.contains("=") || text.contains("：")
+            hasAt || text.utf8.contains(58) || text.utf8.contains(61)
+                || (text.utf8.contains(239) && text.contains("："))
                 || text.rangeOfCharacter(from: .decimalDigits) != nil
         else { return false }
         let n = text.utf16.count

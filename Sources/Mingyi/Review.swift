@@ -27,6 +27,10 @@ struct ReviewView: View {
                         }
                         .popover(isPresented: $showPrevious) { previousVersion }
                     }
+                    if desk.canUseOriginal && geo.size.width > 520 {
+                        TextAction("沿用原话", "text.quote", .plain, small: true) { desk.useOriginal() }
+                            .help("保留原文、补充材料和确认记录，当前正文可从版本里找回")
+                    }
                     IconAction("rectangle.split.2x1", "原话对照", active: compare) { compare.toggle() }
                     outputMenu
                 }
@@ -152,6 +156,10 @@ struct ReviewView: View {
                     }
                 }
             }
+            if desk.canUseOriginal {
+                Divider()
+                Button("沿用原话和已确认的选择") { desk.useOriginal() }
+            }
         } label: {
             Label(desk.request.output.rawValue, systemImage: "doc.text").font(.callout)
         }
@@ -220,6 +228,8 @@ struct ReviewView: View {
                 Text("使用前再看一眼").font(.system(size: 18, weight: .semibold))
                 check("理解的目标", a.interpretation)
                 check("改动理由", a.explanation)
+                let tips = ReviewGuide.prompts(desk.request)
+                if !tips.isEmpty { check("对照原话检查", tips.map { "• " + $0 }.joined(separator: "\n")) }
                 check(
                     "场景与交付",
                     desk.request.activeScenario.rawValue + " · " + desk.request.output.rawValue + " · "

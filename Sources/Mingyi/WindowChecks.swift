@@ -139,6 +139,20 @@
             check(desk.previousBodies.count == 1, "keeps previous draft")
             desk.previous()
             check(!desk.result!.body.contains("本轮任务"), "previous version restored")
+            let refinedBody = desk.result?.body
+            let decisions = desk.request.decisions
+            check(desk.canUseOriginal, "can choose original from review")
+            desk.useOriginal()
+            check(
+                !desk.canUseOriginal && desk.request.decisions == decisions
+                    && desk.result?.body.hasPrefix(desk.request.input) == true
+                    && decisions.values.allSatisfy({ desk.result?.body.contains($0) == true }),
+                "original retains confirmed constraints")
+            await shot(main, "original")
+            desk.previous()
+            check(
+                desk.result?.body == refinedBody && desk.usable,
+                "return to the exact editable draft after choosing original")
             desk.phase = .write
             let savedID = desk.current
             desk.request.input = "新的问题"
@@ -147,7 +161,7 @@
             check(
                 savedID != desk.current && desk.history.contains { $0.id == savedID && $0.result != nil },
                 "historical result preserved while editing a new request")
-            check(!desk.usable, "no submission of stale generation")
+            check(!desk.usable && !desk.canUseOriginal, "no submission of stale generation")
             desk.useSample(.fix)
             desk.notice = ""
             await shot(main, "repair")
@@ -257,6 +271,12 @@
             exit(errors.isEmpty ? 0 : 2)
         }
         private func revisionChecks() {
+            let stale = Desk(store: store)
+            stale.reset(Request("讨论下一次行程"))
+            let outgoing = Submission(stale.request, questions: [])
+            stale.request.input = "讨论另外一份计划"
+            stale.send(outgoing)
+            check(!stale.loading && stale.error.contains("重新核对"), "never send a stale preview")
             let guarded = Desk(store: store)
             guarded.request.input = "请原样返回合成标题"
             guarded.local()

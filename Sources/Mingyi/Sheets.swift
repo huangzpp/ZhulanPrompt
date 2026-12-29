@@ -52,6 +52,10 @@ struct CloudSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("使用现有 ChatGPT 额度，单次生成限 95 秒。不会切换到付费 API。", systemImage: "info.circle")
                 Label("只发送上面选定的内容与固定整理规则。服务端处理与留存以账号设置为准。", systemImage: "lock.shield")
+                if !plan.omitted.isEmpty {
+                    Text("已移除" + plan.omitted.joined(separator: "、") + "。其他栏位里的相同文字仍会发送。")
+                        .foregroundStyle(Color.warningInk)
+                }
                 if desk.privateNow { Text("无痕只影响本机历史。点下方确认后，本次内容仍会发往模型服务。").foregroundStyle(Color.warningInk) }
                 if safe == nil { Text("请返回，移除敏感信息或减少材料。").foregroundStyle(Color.warningInk) }
             }
