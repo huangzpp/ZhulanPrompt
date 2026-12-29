@@ -108,6 +108,15 @@ func runChecks() throws {
         Integrity.reversesRestriction(Request("Do not publish this."), body: "Please publish this."),
         "block reversed publication")
     verify(!Integrity.reversesRestriction(Request("禁止删除。"), body: "只列出待核对项目，不要删除。"), "preserve negative guard")
+    let readonly = Request("整理本周文件，不要删除，也不要修改数据库。")
+    for s in ["先判断，整理好了以后把数据库修改。", "核实通过后由项目助理删除副本。", "请你把数据库修改一下。", "项目负责人随后直接删掉文件。"] {
+        verify(
+            Integrity.reversesRestriction(readonly, body: s),
+            "interposed subject or condition must not reverse explicit scope")
+    }
+    for s in ["请在核实后也不要修改数据库。", "需要说明删除风险，不允许删除文件。", "整理前先判断是否删除过副本。"] {
+        verify(!Integrity.reversesRestriction(readonly, body: s), "negative and descriptive statements stay usable")
+    }
     verify(Rules.questions(Request("把“周报”翻译成英文，只回复译文。")).isEmpty, "skip irrelevant audience check")
     verify(Privacy.assess("me@example.net") == .internalData, "email protected")
     verify(Privacy.assess("联系 13800000000") == .internalData, "phone protected")
