@@ -15,15 +15,18 @@ public enum Integrity {
     ]
     public static func reversesRestriction(_ r: Request, body: String) -> Bool {
         // Keep quoted correction examples out of authority decisions.
-        let source = [r.input, r.facts, r.kind == .repair ? r.correction : ""].joined(separator: "\n")
-        guard source != body, r.kind != .repair else { return false }
+        let relevant =
+            [r.input, r.facts, r.kind == .repair ? r.correction : ""]
+            + r.decisions.keys.sorted().compactMap { r.decisions[$0] }
+        let source = relevant.joined(separator: "\n")
+        guard body != r.input || r.kind == .repair || !r.facts.isEmpty || !r.decisions.isEmpty else { return false }
         for actions in protectedActions {
             let deny =
                 #"(?:不允许|不要|不准|禁止|不得|不能|暂时不|暂不|别|勿|不|do not |don't |never )\s*(?:再|直接|擅自|自动|实际|代为|进行|去|随意|立即|先|任何)?\s*(?:"#
                 + actions + ")"
             guard source.matches(deny) else { continue }
             let allow =
-                #"(?:^|[。，,；;！\n!]\s*)(?:请|务必|立即|先|再|接着|随后|现在|直接|自动|立刻|马上|允许|可以|you may |please |go ahead and |now )\s*(?:直接|自动|立即|立即执行|先|实际|代为|替我|帮我)?\s*(?:"#
+                #"(?:^|[。，,；;！\n!]\s*)(?:请|务必|立即|先|再|然后|接着|随后|现在|直接|自动|立刻|马上|允许|可以|you may |please |go ahead and |now )?\s*(?:直接|自动|立即|立即执行|先|实际|代为|替我|帮我)?\s*(?:"#
                 + actions + ")"
             if body.matches(allow) && !source.matches(allow) { return true }
         }

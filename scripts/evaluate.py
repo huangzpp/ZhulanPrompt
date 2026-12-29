@@ -58,7 +58,13 @@ def run_one(row,kind):
             raise RuntimeError(info)
         result=json.loads(proc.stdout)
         assert result.get("body" if kind=="optimization" else "text","").strip()
-        assert result["model"]==config["model"]
+        if kind=="optimization" and result.get("model") is None:
+            # A count-integrity fallback is itself a result. Record it, never retry it.
+            assert result.get("usage",{}).get("output",0)>0 and result["explanation"]=="精修稿里的次数与原材料无法对应，已改用原话。"
+            assert result["body"].startswith(task["input"])
+            emit("KEPT ORIGINAL",key(row))
+        else:
+            assert result["model"]==config["model"]
         document={"reply":result,"elapsed":round(time.monotonic()-start,3),
             "finished":datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "input_sha256":hashlib.sha256(json.dumps(task,sort_keys=True).encode()).hexdigest()}
@@ -143,15 +149,25 @@ if __name__=="__main__":
             if not args.baseline.isalnum() or args.baseline==args.run:sys.exit("Invalid comparison name")
             prior=work.parent/args.baseline
             conf=read(prior/"config.json")
-            check_names=["Sources/ClarifyCore/Codex.swift"]
             assert conf["model"]=="gpt-6.1-terra" and conf["effort"]=="low" and conf["sets"]==HASHES
-            assert all(conf["sources"][k]==sources[k] for k in check_names)
-            entry="Tests/ClarifyCoreTests/main.swift"
-            previous=subprocess.check_output(["git","show",conf["commit"]+":"+entry],cwd=ROOT,text=True)
+            def source_pair(entry):
+                raw=subprocess.check_output(["git","show",conf["commit"]+":"+entry],cwd=ROOT)
+                assert hashlib.sha256(raw).hexdigest()==conf["sources"][entry]
+                def canonical(content):
+                    return subprocess.check_output(["xcrun","swift-format","format","--configuration",".swift-format","-"],input=content,cwd=ROOT).decode()
+                return canonical(raw),canonical((ROOT/entry).read_bytes())
+            # Check the signed transport, invocation options, parsing and the entire target
+            # request function. Only formatting and the list of localized errors may differ.
+            transport=source_pair("Sources/ClarifyCore/Codex.swift")
+            assert "public final class StopSignal" in transport[0]
+            assert transport[0].split("public final class StopSignal",1)[1]==transport[1].split("public final class StopSignal",1)[1]
+            previous,current=source_pair("Tests/ClarifyCoreTests/main.swift")
             body=lambda s:s.split("func executeSynthetic()",1)[1].split("func verifyLive",1)[0]
-            assert body(previous)==body((ROOT/entry).read_text())
+            assert body(previous)==body(current)
             for row in groups["frozen"]:
                 path=prior/key(row)/"before.json"
+                if conf.get("reuse_original_arms"):
+                    assert sha(path)==conf["reuse_original_arms"][key(row)]
                 doc=read(path)
                 assert doc["input_sha256"]==hashlib.sha256(json.dumps(project(row),sort_keys=True).encode()).hexdigest()
                 assert doc["reply"]["model"]==conf["model"] and doc["reply"]["text"].strip()

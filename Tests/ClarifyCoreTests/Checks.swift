@@ -191,6 +191,51 @@ func runChecks() throws {
     verify(
         remaining.0 == records && remaining.1 == 2 && fm.fileExists(atPath: damaged.path),
         "isolate corrupt and symlink items")
+    let eventOriginal = "写给值班同事的简短排查建议，不讨论修改。"
+    var event = Request(eventOriginal)
+    event.facts = "  只按了一次确定，记录里有两次请求。故障出现次数未知。\n备注：A\tB\n"
+    let changed = "已知只见过一次异常。请复盘处理步骤。"
+    let quoted = try JSONSerialization.data(withJSONObject: [
+        "body": changed, "why": "重新叙述", "intent": "提问", "cautions": [], "questions": [],
+    ])
+    let safe = try ModelWriter.decode(String(decoding: quoted, as: UTF8.self), for: event)
+    verify(
+        !safe.body.contains("见过一次") && safe.body.contains(event.facts) && safe.model == nil
+            && safe.explanation.contains("次数"), "mismatched event count rejects rewritten facts")
+    let normal = try ModelWriter.decode(data, for: event)
+    verify(normal.body.hasSuffix(event.facts), "retain exact raw material with indentation and tabs")
+    verify(Evidence.join(normal.body, to: event) == normal.body, "do not duplicate attached evidence")
+    let projected = Submission(event, questions: [], material: false)
+    let without = try ModelWriter.decode(data, for: projected.request)
+    verify(!without.body.contains(event.facts), "excluded evidence must stay excluded")
+    for line in ["曾发生1次。", "已经出现过两次。", "点了两次。", "付款过1次。", "已成功提交一次。"] {
+        verify(Evidence.unsupportedEventCount(line, for: event), "reject unsupported count in " + line)
+    }
+    for line in ["按了1次。", "请复现一次并观察。", "是否出现过两次？", "若出现两次，这两个记录是否对应？", "不要假设只发生一次。"] {
+        verify(!Evidence.unsupportedEventCount(line, for: event), "do not block scope or questions " + line)
+    }
+    var explicitEvent = Request("已经观测到两次。")
+    verify(
+        !Evidence.unsupportedEventCount("发生过2次。", for: explicitEvent), "Chinese numeral corresponds to Arabic digits")
+    explicitEvent.facts = "请求一次。"
+    verify(
+        Evidence.unsupportedEventCount("故障出现了一次。", for: explicitEvent), "counts remain attached to the observation")
+    var edited = Record(event, normal)
+    edited.generatedFor = Request("原选择")
+    verify(!Export.handoff(edited).contains(normal.body), "never export an earlier result as an updated decision")
+    var denied = Request("整理一下资料")
+    denied.decisions["范围"] = "不要删除"
+    verify(Integrity.reversesRestriction(denied, body: "先核对，再删除文件。"), "answer can explicitly deny an operation")
+    var repairGuard = Request("只写文案，不要发布")
+    repairGuard.kind = .repair
+    repairGuard.correction = "标题缩短"
+    repairGuard.previous = "建议发布。"
+    verify(Integrity.reversesRestriction(repairGuard, body: "发布到活动页。"), "old output cannot authorize publishing")
+    let exact = Request("  请原样返回“周二”\n")
+    let returned = try ModelWriter.decode(data, for: exact)
+    verify(
+        returned.body == exact.input && returned.questions.isEmpty,
+        "literal tasks are unchanged even after refinement")
     let handoff = Export.handoff(saved)
     verify(
         handoff.contains("本轮指令") && !handoff.contains("不跟正文") && !handoff.contains("早期版本")

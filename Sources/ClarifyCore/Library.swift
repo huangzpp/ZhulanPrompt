@@ -155,7 +155,7 @@ public enum Export {
             "场景　\(r.activeScenario.rawValue)　　接手方　\(r.target.rawValue)",
         ]
         if includeInput { parts.append(section("原话", r.input)) }
-        if let result = record.result {
+        if let result = record.result, record.generatedFor == nil {
             parts.append(section("本轮指令", result.body))
             let undecided = result.questions.filter { r.decisions[$0.id] == nil }.map(\.text)
             if !undecided.isEmpty {
