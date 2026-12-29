@@ -5,6 +5,10 @@ import SwiftUI
 @main
 struct ClarifyApp {
     @MainActor static func main() {
+        #if SERVICE_FIXTURE
+            // The temporary service test bundle cannot fall through to a normal launch.
+            guard CommandLine.arguments.contains("--ui-check") else { exit(2) }
+        #endif
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.setActivationPolicy(.regular)
