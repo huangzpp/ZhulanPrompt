@@ -49,7 +49,7 @@ public enum Composer {
                     || r.decisions["change"] == "先出诊断和建议，暂不改动"
                 {
                     return (
-                        "说明如何分段定位耗时、记录优化前的基线，再用相同数据与操作复测。区分已知现象和待验证的原因。本轮只交排查建议，暂不修改。", "先把慢在哪里和怎样复测写清，保留只出方案的范围。"
+                        "本轮只交排查建议，暂不修改。区分已知现象和待验证的原因，说明如何分段定位耗时、记录基线，以及后续怎样用相同数据和操作复测。", "先把慢在哪里和怎样复测写清，保留只出方案的范围。"
                     )
                 }
                 if s.hasAny(["基线", "前后对比", "对照", "分段测量", "相同数据"]) { return ("", "你已经说明了怎么做对照。") }
@@ -100,12 +100,35 @@ public enum Composer {
         }
         return ("", "没有发现需要改写的关键点，可直接沿用原话。")
     }
+    /// A terse answer on an interview card needs its subject when copied on its own.
+    private static func answerText(_ value: String, to question: Question) -> String {
+        switch question.id {
+        case "speed":
+            if value == "暂时不确定，分段测量定位" { return "还不确定具体慢在哪一步，请分段定位" }
+            if question.options.contains(value) { return "重点关注" + value + "这一段" }
+        case "audience":
+            if value == "内部同事，方便跟进" { return "写给内部同事，让他们看完就知道下一步跟进什么" }
+            if value == "负责人，方便做决定" { return "写给负责人，优先说明需要做什么决定和依据" }
+            if value == "外部读者，去掉内部细节" { return "面向外部读者，去掉内部细节" }
+            if question.options.contains(where: value.contains) { return "主要读者与用途为" + value }
+        case "check":
+            if value == "逐项对照原目标与未完成项" { return "完成后逐项对照原目标，标明尚未完成的部分" }
+            if question.options.contains(value) { return "完成后请用" + value + "核对结果" }
+        case "reference":
+            if question.options.contains(value) { return "参考图主要借鉴" + value }
+        case "purpose":
+            if question.options.contains(value) { return "这次主要希望" + value }
+        default: break
+        }
+        if question.id.hasPrefix("ai.") { return question.text + " " + value }
+        return value
+    }
     public static func compose(_ r: Request, questions: [Question]? = nil) -> Advice {
         let src = r.input.trim
         let qs = questions ?? Rules.questions(r)
         let chosen = qs.compactMap { q -> String? in
             guard let a = r.decisions[q.id], !a.trim.isEmpty else { return nil }
-            return a
+            return answerText(a, to: q)
         }
         let rest = r.decisions.keys.filter { key in !qs.contains(where: { $0.id == key }) }.sorted()
             .compactMap { r.decisions[$0] }
@@ -130,6 +153,7 @@ public enum Composer {
         let visibleAnswers = answers.filter { value in
             if value == "只列清单和差异，保留原件" && cue.contains("只读核对") { return false }
             if value == "先出诊断和建议，暂不改动" && cue.contains("只交排查建议") { return false }
+            if value == "还不确定具体慢在哪一步，请分段定位" && cue.contains("分段定位") { return false }
             return true
         }
         if !visibleAnswers.isEmpty {
@@ -205,7 +229,7 @@ public enum Composer {
             : draft == src
                 ? "原话已经清楚，可以直接使用。"
                 : (r.output == .stages
-                    ? "拆成可接续的三段，各段保留输入、交付和验收条件。" : (!answers.isEmpty ? "将你刚确认的选择写进指令，未决项单独保留。" : why))
+                    ? "拆成可接续的三段，各段保留输入、交付和验收条件。" : (!answers.isEmpty && cue.isEmpty ? "已把本次选择写进指令。" : why))
         return Advice(
             draft == src ? r.input : draft, explanation: explanation,
             interpretation: r.kind == .repair ? r.correction.trim : src, notes: notes

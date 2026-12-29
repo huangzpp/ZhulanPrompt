@@ -191,6 +191,15 @@ func runChecks() throws {
     verify(
         remaining.0 == records && remaining.1 == 2 && fm.fileExists(atPath: damaged.path),
         "isolate corrupt and symlink items")
+    verify(
+        !Rules.questions(Request("给负责人写一份周报")).contains { $0.id == "audience" }, "do not ask for an explicit reader")
+    var performance = Request("这个软件打开有点慢，帮我优化一下。")
+    let choices = Rules.questions(performance)
+    for q in choices { Rules.answer(q, value: q.options.first, r: &performance, all: choices) }
+    let directBody = Composer.compose(performance, questions: choices).body
+    verify(
+        directBody.contains("只交排查建议") && directBody.contains("分段定位") && !directBody.contains("暂时不确定，"),
+        "standalone local instruction without incomplete fragments")
     let eventOriginal = "写给值班同事的简短排查建议，不讨论修改。"
     var event = Request(eventOriginal)
     event.facts = "  只按了一次确定，记录里有两次请求。故障出现次数未知。\n备注：A\tB\n"
