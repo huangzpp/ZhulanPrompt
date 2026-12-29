@@ -1,57 +1,65 @@
 import AppKit
+import ClarifyCore
 import SwiftUI
 import UniformTypeIdentifiers
-import ClarifyCore
 
 enum Screen { case write, ask, review }
-enum Modal: String, Identifiable { case cloud, preferences, help, handoff
-    var id:String {rawValue}
+enum Modal: String, Identifiable {
+    case cloud, preferences, help, handoff
+    var id: String { rawValue }
 }
 enum Sample: String, CaseIterable, Identifiable {
-    case software = "改进软件", brief = "整理周报", fix = "纠正跑偏", transfer = "跨机接手"
-    case audit = "外盘核对", research = "研究证据", pitch = "竞品机会", creative = "看板设计", comparison = "同比口径"
-    static let featured:[Sample] = [.software,.brief,.fix,.transfer]
-    var id:String {rawValue}
-    var icon:String {
+    case software = "改进软件"
+    case brief = "整理周报"
+    case fix = "纠正跑偏"
+    case transfer = "跨机接手"
+    case audit = "外盘核对"
+    case research = "研究证据"
+    case pitch = "竞品机会"
+    case creative = "看板设计"
+    case comparison = "同比口径"
+    static let featured: [Sample] = [.software, .brief, .fix, .transfer]
+    var id: String { rawValue }
+    var icon: String {
         switch self {
-        case .software:return "macwindow"
-        case .brief:return "doc.text"
-        case .fix:return "arrow.uturn.backward"
-        case .transfer:return "arrow.left.arrow.right"
-        case .audit:return "externaldrive"
-        case .research:return "chart.xyaxis.line"
-        case .pitch:return "lightbulb"
-        case .creative:return "rectangle.on.rectangle"
-        case .comparison:return "chart.bar"
+        case .software: return "macwindow"
+        case .brief: return "doc.text"
+        case .fix: return "arrow.uturn.backward"
+        case .transfer: return "arrow.left.arrow.right"
+        case .audit: return "externaldrive"
+        case .research: return "chart.xyaxis.line"
+        case .pitch: return "lightbulb"
+        case .creative: return "rectangle.on.rectangle"
+        case .comparison: return "chart.bar"
         }
     }
-    var request:Request {
+    var request: Request {
         switch self {
         case .software: return Request("最近工作台打开有点慢，帮我看看怎么优化，原来的功能都要保留。")
         case .brief: return Request("把这周的工作整理成周报。新版已做完，测试发现两个问题，周五还要和设计组确认细节。")
         case .fix:
-            var r=Request("帮我看看这批资料有没有重复，先列出清单，不要动原件。")
+            var r = Request("帮我看看这批资料有没有重复，先列出清单，不要动原件。")
             r.kind = .repair
-            r.previous="已按名称匹配，建议直接删除同名文件。"
-            r.correction="同名不一定是同一份，重新区分能确认重复和需要人工核对的文件，仍然只列清单。"
+            r.previous = "已按名称匹配，建议直接删除同名文件。"
+            r.correction = "同名不一定是同一份，重新区分能确认重复和需要人工核对的文件，仍然只列清单。"
             return r
-        case .audit:return Request("帮我整理一下这批外盘资料，看看有没有缺的。上次有一批允许补齐，这次还没定。")
+        case .audit: return Request("帮我整理一下这批外盘资料，看看有没有缺的。上次有一批允许补齐，这次还没定。")
         case .research:
-            var r=Request("这两张 DSC 曲线峰的位置不一样。帮我看看，能不能说明新样品更稳定？")
+            var r = Request("这两张 DSC 曲线峰的位置不一样。帮我看看，能不能说明新样品更稳定？")
             r.scenario = .science
             return r
         case .pitch:
-            var r=Request("同类新品最近挺多，想看看有什么机会。先帮我判断值不值得继续投入。")
+            var r = Request("同类新品最近挺多，想看看有什么机会。先帮我判断值不值得继续投入。")
             r.scenario = .innovation
             return r
         case .creative:
-            var r=Request("帮我想一个家用看板，参考这张图的科技感。日常只想一眼看到每个房间有没有设备开着。")
+            var r = Request("帮我想一个家用看板，参考这张图的科技感。日常只想一眼看到每个房间有没有设备开着。")
             r.scenario = .life
             return r
         case .comparison:
             return Request("把今年前十个月和去年全年的两组数字做成一页汇报，给负责人看同比。")
         case .transfer:
-            var r=Request("这个项目现在在 M1 上开发，后面要在 M5 上接着做。给下一位开发者一段接手说明。")
+            var r = Request("这个项目现在在 M1 上开发，后面要在 M5 上接着做。给下一位开发者一段接手说明。")
             r.output = .transfer
             return r
         }
@@ -81,306 +89,446 @@ final class Desk: ObservableObject {
     @Published var selection: SelectionTicket?
     @Published var deleteTarget: Record?
     @Published var isEditingAnswers = false
-    var onCloseQuick:(()->Void)?
-    var useService:((String)->Void)?
-    var didSaveSettings:(()->Void)?
-    let quick:Bool
-    let store:Library
+    var onCloseQuick: (() -> Void)?
+    var useService: ((String) -> Void)?
+    var didSaveSettings: (() -> Void)?
+    let quick: Bool
+    let store: Library
     private var originalRequest: Request?
     private var detached = false
-    private var adjustmentBase: (body:String, request:Request)?
+    private var adjustmentBase: (body: String, request: Request)?
     private var draftWork: DispatchWorkItem?
-    private var cancelKey:StopSignal?
-    private var generation=UUID()
+    private var cancelKey: StopSignal?
+    private var generation = UUID()
     private var latestToast = UUID()
 
-    init(store:Library=Library(),quick:Bool=false) {
-        self.store=store; self.quick=quick
-        do {prefs=try store.loadPreferences()} catch {self.error="无法读取偏好，使用默认值。"}
-        request=prefs.blank()
-        incognito=quick || !prefs.saveHistory
+    init(store: Library = Library(), quick: Bool = false) {
+        self.store = store
+        self.quick = quick
+        do { prefs = try store.loadPreferences() } catch { self.error = "无法读取偏好，使用默认值。" }
+        request = prefs.blank()
+        incognito = quick || !prefs.saveHistory
         if !quick { reload() }
     }
-    var theme: ColorScheme? {switch prefs.appearance {case .auto:return nil;case .light:return .light;case .dark:return .dark}}
-    var privacy:Privacy {Privacy.assess(request.content)}
-    var privateNow:Bool {incognito || quick || !prefs.saveHistory || focusedRecord.sensitive}
-    var dirty:Bool {result != nil && originalRequest != request}
-    var cloudQuestions: Bool {questions.contains{$0.id.hasPrefix("ai.")}}
-    var suggestStages:Bool {
-        request.kind == .compose && request.output == .general &&
-        (request.input.count>230 || request.input.hasAny(["分阶段","交接","接手","迁移","接着做","再验证","分几步","继续开发","多步骤","先开发","搭建","做一个项目"]))
+    var theme: ColorScheme? {
+        switch prefs.appearance {
+        case .auto: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
     }
-    var answerSet:[Question] {questions.filter{request.decisions[$0.id] != nil || request.skipped.contains($0.id)}}
-    var outstanding:[Question] {Rules.pending(request, in:questions)}
-    var visibleQuestions:[Question] {
+    var privacy: Privacy { Privacy.assess(request.content) }
+    var privateNow: Bool { incognito || quick || !prefs.saveHistory || focusedRecord.sensitive }
+    var dirty: Bool { result != nil && originalRequest != request }
+    var cloudQuestions: Bool { questions.contains { $0.id.hasPrefix("ai.") } }
+    var suggestStages: Bool {
+        request.kind == .compose && request.output == .general
+            && (request.input.count > 230
+                || request.input.hasAny([
+                    "分阶段", "交接", "接手", "迁移", "接着做", "再验证", "分几步", "继续开发", "多步骤", "先开发", "搭建", "做一个项目",
+                ]))
+    }
+    var answerSet: [Question] {
+        questions.filter { request.decisions[$0.id] != nil || request.skipped.contains($0.id) }
+    }
+    var outstanding: [Question] { Rules.pending(request, in: questions) }
+    var visibleQuestions: [Question] {
         if isEditingAnswers {
-            return questions.filter{q in q.prerequisite.map{request.decisions[$0] != nil || request.skipped.contains($0)} ?? true}
+            return questions.filter { q in
+                q.prerequisite.map { request.decisions[$0] != nil || request.skipped.contains($0) } ?? true
+            }
         }
         return outstanding
     }
-    var canSubmit:Bool {request.valid && !loading && privacy != .credential}
-    var usable:Bool {!(result?.body.trim.isEmpty ?? true) && !loading && !dirty && Privacy.assess(result?.body ?? "") != .credential }
-    var focusedRecord:Record {
-        var rec=Record(request,dirty ? nil : result)
-        rec.id=current;rec.starred=star;rec.drafts=previousBodies
+    var canSubmit: Bool { request.valid && !loading && privacy != .credential }
+    var usable: Bool {
+        !(result?.body.trim.isEmpty ?? true) && !loading && !dirty
+            && Privacy.assess(result?.body ?? "") != .credential
+    }
+    var focusedRecord: Record {
+        var rec = Record(request, dirty ? nil : result)
+        rec.id = current
+        rec.starred = star
+        rec.drafts = previousBodies
         return rec
     }
     func reload() {
         do {
-            let (all,bad)=try store.load()
-            history=all
-            if bad>0 { error="有 \(bad) 条本地记录无法显示，已保留原件。" }
-        } catch {self.error="读取历史失败，已保留原有文件。"}
+            let (all, bad) = try store.load()
+            history = all
+            if bad > 0 { error = "有 \(bad) 条本地记录无法显示，已保留原件。" }
+        } catch { self.error = "读取历史失败，已保留原有文件。" }
     }
-    func apply(_ new:Preferences) {
-        do { try store.save(new) }
-        catch {self.error=error.localizedDescription; return}
-        let isBlank=request.input.trim.isEmpty
-        prefs=new
-        if isBlank {request=prefs.blank();incognito = !new.saveHistory || quick}
-        if !new.saveHistory {incognito=true}
-        modal=nil
+    func apply(_ new: Preferences) {
+        do { try store.save(new) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        let isBlank = request.input.trim.isEmpty
+        prefs = new
+        if isBlank {
+            request = prefs.blank()
+            incognito = !new.saveHistory || quick
+        }
+        if !new.saveHistory { incognito = true }
+        modal = nil
         didSaveSettings?()
         toast("已保存，默认设置用于新需求")
     }
-    func toast(_ text:String) {
-        let id=UUID();latestToast=id;notice=text
-        DispatchQueue.main.asyncAfter(deadline:.now()+2.8) { [weak self] in if self?.latestToast==id {self?.notice=""} }
+    func toast(_ text: String) {
+        let id = UUID()
+        latestToast = id
+        notice = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in
+            if self?.latestToast == id { self?.notice = "" }
+        }
     }
     func touch() {
         draftWork?.cancel()
-        guard !privateNow,!loading,!request.input.trim.isEmpty else {return}
-        let work=DispatchWorkItem{ [weak self] in self?.save() }
-        draftWork=work
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.8,execute:work)
+        guard !privateNow, !loading, !request.input.trim.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in self?.save() }
+        draftWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
     func save() {
         draftWork?.cancel()
-        guard !privateNow,!request.input.trim.isEmpty else {return}
-        var rec=focusedRecord
-        if rec.sensitive {return}
-        if let cached=history.first(where:{$0.id==current}) {
-            rec.modified=cached.modified
-            if rec==cached {return}
+        guard !privateNow, !request.input.trim.isEmpty else { return }
+        var rec = focusedRecord
+        if rec.sensitive { return }
+        if let cached = history.first(where: { $0.id == current }) {
+            rec.modified = cached.modified
+            if rec == cached { return }
         }
-        rec.modified=Date()
+        rec.modified = Date()
         do {
-            try store.save(rec,privateMode:false)
-            history.removeAll{$0.id==rec.id};history.insert(rec,at:0)
-        } catch { self.error="无法保存到本机。"+error.localizedDescription }
+            try store.save(rec, privateMode: false)
+            history.removeAll { $0.id == rec.id }
+            history.insert(rec, at: 0)
+        } catch { self.error = "无法保存到本机。" + error.localizedDescription }
     }
     func togglePrivate() {
-        if quick || !prefs.saveHistory {toast("快捷窗口或关闭历史时，内容仅在本次保留。"); return}
-        if privacy != .normal {toast("检测到敏感信息，已自动停止留存。");return}
+        if quick || !prefs.saveHistory {
+            toast("快捷窗口或关闭历史时，内容仅在本次保留。")
+            return
+        }
+        if privacy != .normal {
+            toast("检测到敏感信息，已自动停止留存。")
+            return
+        }
         draftWork?.cancel()
         incognito.toggle()
-        if incognito { current=UUID();star=false;toast("从现在起不留历史，原有历史不变") }
-        else {current=UUID();toast("已开启本机留存");touch()}
+        if incognito {
+            current = UUID()
+            star = false
+            toast("从现在起不留历史，原有历史不变")
+        } else {
+            current = UUID()
+            toast("已开启本机留存")
+            touch()
+        }
     }
     func toggleFavorite() {
-        guard !privateNow,!request.input.trim.isEmpty else {return}
-        star.toggle();save();toast(star ? "已收藏":"已取消收藏")
+        guard !privateNow, !request.input.trim.isEmpty else { return }
+        star.toggle()
+        save()
+        toast(star ? "已收藏" : "已取消收藏")
     }
-    func forget(_ rec:Record) {
+    func forget(_ rec: Record) {
         do {
             try store.trash(rec.id)
-            history.removeAll{$0.id==rec.id}
-            if current==rec.id {reset(skipSave:true)}
+            history.removeAll { $0.id == rec.id }
+            if current == rec.id { reset(skipSave: true) }
             toast("已移到废纸篓")
-        } catch {self.error="这条记录未移除，请检查文件是否仍在。"}
+        } catch { self.error = "这条记录未移除，请检查文件是否仍在。" }
     }
-    func reset(_ next:Request?=nil,skipSave:Bool=false) {
-        stop(quiet:true)
-        if !skipSave {save()}
+    func reset(_ next: Request? = nil, skipSave: Bool = false) {
+        stop(quiet: true)
+        if !skipSave { save() }
         draftWork?.cancel()
-        current=UUID();editorSession=UUID();detached=false;adjustmentBase=nil; result=nil; previousBodies=[]; originalRequest=nil
-        request=next ?? prefs.blank()
-        star=false;questions=[];error="";notice="";phase = .write;modal=nil
-        showFacts = !request.facts.isEmpty;isEditingAnswers=false
-        focusKey=UUID()
+        current = UUID()
+        editorSession = UUID()
+        detached = false
+        adjustmentBase = nil
+        result = nil
+        previousBodies = []
+        originalRequest = nil
+        request = next ?? prefs.blank()
+        star = false
+        questions = []
+        error = ""
+        notice = ""
+        phase = .write
+        modal = nil
+        showFacts = !request.facts.isEmpty
+        isEditingAnswers = false
+        focusKey = UUID()
     }
-    func changeKind(_ kind:Kind) {
-        guard kind != request.kind else {return}
-        request.kind=kind
+    func changeKind(_ kind: Kind) {
+        guard kind != request.kind else { return }
+        request.kind = kind
         changedInput()
-        questions=[];request.decisions=[:];request.skipped=[]
-        phase = .write;error="";focusKey=UUID()
+        questions = []
+        request.decisions = [:]
+        request.skipped = []
+        phase = .write
+        error = ""
+        focusKey = UUID()
     }
-    func useSample(_ sample:Sample) {
+    func useSample(_ sample: Sample) {
         reset(sample.request)
         toast("已填入示例，可先修改")
     }
-    func open(_ rec:Record) {
-        guard rec.id != current else {phase = result==nil ? .write : .review;return}
+    func open(_ rec: Record) {
+        guard rec.id != current else {
+            phase = result == nil ? .write : .review
+            return
+        }
         reset(rec.request)
-        current=rec.id;star=rec.starred;result=rec.result
-        originalRequest=rec.request;previousBodies=rec.drafts;incognito = !prefs.saveHistory || quick
-        if let result,result.model != nil {adjustmentBase=(result.body,rec.request)}
-        questions=rec.result?.questions.isEmpty == false ? rec.result!.questions : Rules.questions(request)
-        phase=rec.result == nil ? .write : .review
+        current = rec.id
+        star = rec.starred
+        result = rec.result
+        originalRequest = rec.request
+        previousBodies = rec.drafts
+        incognito = !prefs.saveHistory || quick
+        if let result, result.model != nil { adjustmentBase = (result.body, rec.request) }
+        questions = rec.result?.questions.isEmpty == false ? rec.result!.questions : Rules.questions(request)
+        phase = rec.result == nil ? .write : .review
     }
     func endSession() {
-        let wasPrivate=privateNow
-        stop(quiet:true);save()
-        if wasPrivate {reset(skipSave:true);incognito=quick || !prefs.saveHistory}
+        let wasPrivate = privateNow
+        stop(quiet: true)
+        save()
+        if wasPrivate {
+            reset(skipSave: true)
+            incognito = quick || !prefs.saveHistory
+        }
     }
     func clearAnswers() {
-        request.decisions=[:];request.skipped=[];questions=[];isEditingAnswers=false
+        request.decisions = [:]
+        request.skipped = []
+        questions = []
+        isEditingAnswers = false
     }
     func changedInput() {
-        guard let saved=originalRequest else {return}
-        if request.input != saved.input || request.facts != saved.facts || request.scenario != saved.scenario || request.kind != saved.kind || request.previous != saved.previous || request.correction != saved.correction {
-            if !detached,history.contains(where:{$0.id==current && $0.result != nil}) {
-                current=UUID();star=false;detached=true
+        guard let saved = originalRequest else { return }
+        if request.input != saved.input || request.facts != saved.facts || request.scenario != saved.scenario
+            || request.kind != saved.kind || request.previous != saved.previous
+            || request.correction != saved.correction
+        {
+            if !detached, history.contains(where: { $0.id == current && $0.result != nil }) {
+                current = UUID()
+                star = false
+                detached = true
             }
-            adjustmentBase=nil
-            if !questions.isEmpty || !request.decisions.isEmpty || !request.skipped.isEmpty {clearAnswers()}
+            adjustmentBase = nil
+            if !questions.isEmpty || !request.decisions.isEmpty || !request.skipped.isEmpty { clearAnswers() }
         }
     }
     func local() {
-        error=""
-        guard !loading else {return}
-        guard request.issue==nil,privacy != .credential else {
-            error=privacy == .credential ? privacy.message : (request.issue ?? "请补齐内容。");return
+        error = ""
+        guard !loading else { return }
+        guard request.issue == nil, privacy != .credential else {
+            error = privacy == .credential ? privacy.message : (request.issue ?? "请补齐内容。")
+            return
         }
         if phase != .ask {
-            let confirmed=questions.filter{$0.id.hasPrefix("ai.") && (request.decisions[$0.id] != nil || request.skipped.contains($0.id))}
-            questions=Rules.questions(request)+confirmed
-            isEditingAnswers=false
-            let allowed=Set(questions.map(\.id))
-            request.decisions=request.decisions.filter{allowed.contains($0.key) || $0.key.hasPrefix("ai.")}
-            request.skipped=request.skipped.intersection(allowed)
+            let confirmed = questions.filter {
+                $0.id.hasPrefix("ai.") && (request.decisions[$0.id] != nil || request.skipped.contains($0.id))
+            }
+            questions = Rules.questions(request) + confirmed
+            isEditingAnswers = false
+            let allowed = Set(questions.map(\.id))
+            request.decisions = request.decisions.filter { allowed.contains($0.key) || $0.key.hasPrefix("ai.") }
+            request.skipped = request.skipped.intersection(allowed)
         }
-        if !outstanding.isEmpty {phase = .ask; if result==nil {originalRequest=request}; return}
+        if !outstanding.isEmpty {
+            phase = .ask
+            if result == nil { originalRequest = request }
+            return
+        }
         finishLocal()
     }
     func finishLocal() {
-        guard request.issue==nil, privacy != .credential else {error=request.issue ?? privacy.message;return}
-        if let prior=adjustmentBase,cloudQuestions {
-            var comparable=request
-            comparable.decisions=prior.request.decisions;comparable.skipped=prior.request.skipped
-            if comparable==prior.request && prior.request.decisions.allSatisfy({ request.decisions[$0.key]==$0.value }) {
-                let additions=questions.compactMap { q -> String? in
-                    guard let a=request.decisions[q.id],a != prior.request.decisions[q.id] else {return nil}
-                    return "- "+q.text+"\n  "+a
+        guard request.issue == nil, privacy != .credential else {
+            error = request.issue ?? privacy.message
+            return
+        }
+        if let prior = adjustmentBase, cloudQuestions {
+            var comparable = request
+            comparable.decisions = prior.request.decisions
+            comparable.skipped = prior.request.skipped
+            if comparable == prior.request
+                && prior.request.decisions.allSatisfy({ request.decisions[$0.key] == $0.value })
+            {
+                let additions = questions.compactMap { q -> String? in
+                    guard let a = request.decisions[q.id], a != prior.request.decisions[q.id] else { return nil }
+                    return "- " + q.text + "\n  " + a
                 }
                 if !additions.isEmpty {
-                    let updated=prior.body+"\n\n以下补充以本次确认为准\n"+additions.joined(separator:"\n")
-                    let notes=questions.filter{request.decisions[$0.id]==nil}.map(\.text)
-                    publish(Advice(updated,explanation:"保留精修稿，在本机追加刚确认的条件。",interpretation:result?.interpretation ?? request.input,notes:notes))
+                    let updated = prior.body + "\n\n以下补充以本次确认为准\n" + additions.joined(separator: "\n")
+                    let notes = questions.filter { request.decisions[$0.id] == nil }.map(\.text)
+                    publish(
+                        Advice(
+                            updated, explanation: "保留精修稿，在本机追加刚确认的条件。",
+                            interpretation: result?.interpretation ?? request.input, notes: notes))
                     return
                 }
-                if request.decisions==prior.request.decisions,var unchanged=result {
-                    unchanged.body=prior.body
+                if request.decisions == prior.request.decisions, var unchanged = result {
+                    unchanged.body = prior.body
                     publish(unchanged)
                     return
                 }
             }
         }
-        adjustmentBase=nil
-        publish(Composer.compose(request,questions:questions))
+        adjustmentBase = nil
+        publish(Composer.compose(request, questions: questions))
     }
-    func publish(_ advice:Advice) {
-        if let previous=result?.body, previous != advice.body,!previous.trim.isEmpty {
-            previousBodies=Array((previousBodies+[previous]).suffix(12))
+    func publish(_ advice: Advice) {
+        if let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
+            previousBodies = Array((previousBodies + [previous]).suffix(12))
         }
-        originalRequest=request;detached=false
-        if advice.model != nil {adjustmentBase=(advice.body,request)}
-        result=advice;phase = .review;error="";isEditingAnswers=false
+        originalRequest = request
+        detached = false
+        if advice.model != nil { adjustmentBase = (advice.body, request) }
+        result = advice
+        phase = .review
+        error = ""
+        isEditingAnswers = false
         if advice.model != nil {
-            questions=questions.filter{request.decisions[$0.id] != nil || request.skipped.contains($0.id)}
-            questions += advice.questions.filter{q in !questions.contains{$0.id==q.id}}
+            questions = questions.filter { request.decisions[$0.id] != nil || request.skipped.contains($0.id) }
+            questions += advice.questions.filter { q in !questions.contains { $0.id == q.id } }
         }
-        result?.questions=questions
+        result?.questions = questions
         save()
     }
     func beginAnswers() {
-        if let result,result.model != nil,!dirty {adjustmentBase=(result.body,request)}
-        isEditingAnswers=outstanding.isEmpty
+        if let result, result.model != nil, !dirty { adjustmentBase = (result.body, request) }
+        isEditingAnswers = outstanding.isEmpty
         phase = .ask
     }
-    func answer(_ q:Question, _ text:String?) {
-        Rules.answer(q,value:text,r:&request,all:questions)
+    func answer(_ q: Question, _ text: String?) {
+        Rules.answer(q, value: text, r: &request, all: questions)
     }
     func recommended() {
-        let currentRound=Array(visibleQuestions.prefix(isEditingAnswers ? 20:3))
-        var manual=false
+        let currentRound = Array(visibleQuestions.prefix(isEditingAnswers ? 20 : 3))
+        var manual = false
         for q in currentRound where request.decisions[q.id] == nil && !request.skipped.contains(q.id) {
-            guard let value=Rules.recommendation(q) else {manual=true;continue}
-            answer(q,value)
+            guard let value = Rules.recommendation(q) else {
+                manual = true
+                continue
+            }
+            answer(q, value)
         }
-        isEditingAnswers=false
-        if manual {toast("操作范围由你单独选择，也可以跳过")}
-        if outstanding.isEmpty {finishLocal()}
+        isEditingAnswers = false
+        if manual { toast("操作范围由你单独选择，也可以跳过") }
+        if outstanding.isEmpty { finishLocal() }
     }
-    func reformat(_ output:Output) {
-        guard request.output != output else {return}
-        request.output=output
+    func reformat(_ output: Output) {
+        guard request.output != output else { return }
+        request.output = output
         finishLocal()
         toast("已按原话和选择生成本机版，可查看上一版")
     }
     func previous() {
-        if let last=previousBodies.popLast() {
-            adjustmentBase=nil
-            result?.body=last
-            result?.explanation="已恢复上一版正文。请对照当前原话核对。"
-            result?.model=nil;result?.usage=nil;save()
+        if let last = previousBodies.popLast() {
+            adjustmentBase = nil
+            result?.body = last
+            result?.explanation = "已恢复上一版正文。请对照当前原话核对。"
+            result?.model = nil
+            result?.usage = nil
+            save()
         }
     }
     func preview() {
-        error=""
-        if let issue=request.issue {error=issue;return}
-        if privacy != .normal {error=privacy.message;return}
+        error = ""
+        if let issue = request.issue {
+            error = issue
+            return
+        }
+        if privacy != .normal {
+            error = privacy.message
+            return
+        }
         modal = .cloud
     }
     func send(_ selected: Submission) {
-        guard !loading else {return}
-        modal=nil;error=""
-        let source=request, snapshot=selected.request, custom=selected.custom
-        do {_=try ModelWriter.prepare(snapshot,custom:custom)} catch {self.error=error.localizedDescription;return}
-        loading=true
-        let signal=StopSignal(),id=UUID()
-        cancelKey=signal;generation=id
-        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let response=Result {try ModelWriter.run(snapshot,custom:custom,cancel:signal)}
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation==id else {return}
-                self.loading=false;self.cancelKey=nil
-                guard self.request==source else {self.error="需求已经变化，未覆盖当前内容。";return}
-                switch response {
-                case .success(let advice):self.publish(advice)
-                case .failure(let error):self.error=error.localizedDescription
+        guard !loading else { return }
+        modal = nil
+        error = ""
+        let source = request
+        let snapshot = selected.request
+        let custom = selected.custom
+        do { _ = try ModelWriter.prepare(snapshot, custom: custom) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        loading = true
+        let signal = StopSignal()
+        let id = UUID()
+        cancelKey = signal
+        generation = id
+        DispatchQueue.global(qos: .userInitiated)
+            .async { [weak self] in
+                let response = Result { try ModelWriter.run(snapshot, custom: custom, cancel: signal) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == id else { return }
+                    self.loading = false
+                    self.cancelKey = nil
+                    guard self.request == source else {
+                        self.error = "需求已经变化，未覆盖当前内容。"
+                        return
+                    }
+                    switch response {
+                    case .success(let advice): self.publish(advice)
+                    case .failure(let error): self.error = error.localizedDescription
+                    }
                 }
             }
-        }
     }
-    func stop(quiet:Bool=false) {
+    func stop(quiet: Bool = false) {
         if loading {
-            generation=UUID();cancelKey?.cancel();cancelKey=nil;loading=false
-            if !quiet {toast("已停止，本次不覆盖原稿")}
+            generation = UUID()
+            cancelKey?.cancel()
+            cancelKey = nil
+            loading = false
+            if !quiet { toast("已停止，本次不覆盖原稿") }
         }
     }
-    @discardableResult func copy(_ text:String,board:NSPasteboard = .general)->Bool {
-        guard !text.trim.isEmpty,Privacy.assess(text) != .credential else {return false}
+    @discardableResult func copy(_ text: String, board: NSPasteboard = .general) -> Bool {
+        guard !text.trim.isEmpty, Privacy.assess(text) != .credential else { return false }
         board.clearContents()
-        if board.setString(text,forType:.string) {toast("已复制正文，未发送");return true}
-        error="未能复制，请手动选取正文。"
+        if board.setString(text, forType: .string) {
+            toast("已复制正文，未发送")
+            return true
+        }
+        error = "未能复制，请手动选取正文。"
         return false
     }
     func replace() {
-        guard let text=result?.body,usable else {return}
-        if let useService {useService(text);return}
-        guard let ticket=selection else {error="没有原始选区，可复制正文。";return}
-        do { try ticket.replace(text); onCloseQuick?() }
-        catch { self.error=error.localizedDescription }
+        guard let text = result?.body, usable else { return }
+        if let useService {
+            useService(text)
+            return
+        }
+        guard let ticket = selection else {
+            error = "没有原始选区，可复制正文。"
+            return
+        }
+        do {
+            try ticket.replace(text)
+            onCloseQuick?()
+        } catch { self.error = error.localizedDescription }
     }
-    func export(_ text:String,as filename:String) {
-        let p=NSSavePanel()
-        p.nameFieldStringValue=filename+".md"
-        p.title="导出正文";p.canCreateDirectories=true
-        p.allowedContentTypes=[UTType(filenameExtension:"md") ?? .plainText]
-        guard p.runModal() == .OK,let path=p.url else {return}
-        do {try text.write(to:path,atomically:true,encoding:.utf8); toast("已导出 \(path.lastPathComponent)")}
-        catch {self.error="未能写入，请选其他位置。"}
+    func export(_ text: String, as filename: String) {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = filename + ".md"
+        p.title = "导出正文"
+        p.canCreateDirectories = true
+        p.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        guard p.runModal() == .OK, let path = p.url else { return }
+        do {
+            try text.write(to: path, atomically: true, encoding: .utf8)
+            toast("已导出 \(path.lastPathComponent)")
+        } catch { self.error = "未能写入，请选其他位置。" }
     }
 }
