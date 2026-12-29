@@ -93,7 +93,7 @@ struct PreferencesView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         TextField("例如，先说结论，写清下一步。请勿输入隐私。", text: $settings.guidance, axis: .vertical).lineLimit(1...3)
                             .textFieldStyle(.roundedBorder)
-                        if Privacy.assess(settings.guidance) != .normal || settings.guidance.count > 320 {
+                        if !Privacy.canShare(settings.guidance) || settings.guidance.count > 320 {
                             Text("请移除敏感内容，并将偏好控制在 320 字内。").font(.caption).foregroundStyle(Color.warningInk)
                         }
                     }
@@ -152,7 +152,7 @@ struct PreferencesView: View {
                 Spacer()
                 TextAction("取消") { desk.modal = nil }
                 TextAction("保存", "checkmark", .solid) { desk.apply(settings) }
-                    .disabled(Privacy.assess(settings.guidance) != .normal || settings.guidance.count > 320)
+                    .disabled(!Privacy.canShare(settings.guidance) || settings.guidance.count > 320)
                     .keyboardShortcut(.defaultAction)
             }
         }

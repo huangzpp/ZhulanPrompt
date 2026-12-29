@@ -70,6 +70,7 @@ final class Desk: ObservableObject {
     @Published var request = Request() {
         didSet {
             requestPrivacy = nil
+            requestPartial = nil
             currentSensitive = nil
         }
     }
@@ -77,6 +78,7 @@ final class Desk: ObservableObject {
         didSet {
             currentSensitive = nil
             bodyPrivacy = nil
+            partialBody = nil
         }
     }
     @Published var phase: Screen = .write {
@@ -120,8 +122,18 @@ final class Desk: ObservableObject {
         return Supplement(base: adjustmentBase.request, text: previousSupplement)
     }
     var mayDiscardRevision: Bool { dirty && !detached && originalRequest != nil }
-    var previousChoicesDiffer: Bool {
-        guard let context = previousSettings.last ?? nil else { return !previousBodies.isEmpty }
+    private var currentVersion: DraftContext? {
+        guard let originalRequest else { return nil }
+        var context = DraftContext(originalRequest)
+        context.questions = result?.questions
+        return context
+    }
+    var previousChoicesDiffer: Bool { choicesDiffer(0) }
+    func choicesDiffer(_ distance: Int) -> Bool {
+        let i = previousSettings.count - 1 - distance
+        guard previousSettings.indices.contains(i), let context = previousSettings[i] else {
+            return !previousBodies.isEmpty
+        }
         return context.decisions != request.decisions || context.skipped != request.skipped
     }
     private var previousSupplement: String? { didSet { currentSensitive = nil } }
@@ -152,6 +164,14 @@ final class Desk: ObservableObject {
     // screen the complete data again, with no reliance on the view's cache.
     private var requestPrivacy: Privacy?
     private var bodyPrivacy: Privacy?
+    private var partialBody: Bool?
+    private var requestPartial: Bool?
+    var incompletePrivateInput: Bool {
+        if let requestPartial { return requestPartial }
+        let value = Privacy.unfinishedPrivateField(request.content)
+        requestPartial = value
+        return value
+    }
     private var currentSensitive: Bool?
     private var versionsSensitive: Bool?
     var privacy: Privacy {
@@ -159,6 +179,20 @@ final class Desk: ObservableObject {
         let level = Privacy.assess(request.content)
         requestPrivacy = level
         return level
+    }
+    var currentBodyPrivacy: Privacy {
+        if let bodyPrivacy { return bodyPrivacy }
+        let value = Privacy.assess(result?.body ?? "")
+        bodyPrivacy = value
+        return value
+    }
+    var privacyNotice: String? {
+        if currentBodyPrivacy == .credential { return "成稿疑似含凭据。请先移除，当前修改不会保存。" }
+        if currentBodyPrivacy == .internalData { return "这份成稿可能敏感，当前修改不留历史。已有版本不变。" }
+        if partialBody == nil { partialBody = Privacy.unfinishedPrivateField(result?.body ?? "") }
+        if partialBody == true || incompletePrivateInput { return "可能含未写完的联系方式或凭据，当前修改仅在内存保留。" }
+        if !incognito && prefs.saveHistory && !quick && privateNow { return "材料或旧版可能敏感，本次不写入历史。" }
+        return nil
     }
     var privateNow: Bool {
         if incognito || quick || !prefs.saveHistory { return true }
@@ -191,8 +225,7 @@ final class Desk: ObservableObject {
     var canSubmit: Bool { request.valid && !loading && privacy != .credential }
     var usable: Bool {
         guard let text = result?.body, !text.trim.isEmpty, !loading, !dirty else { return false }
-        if bodyPrivacy == nil { bodyPrivacy = Privacy.assess(text) }
-        return bodyPrivacy != .credential
+        return currentBodyPrivacy != .credential
     }
     var focusedRecord: Record {
         var rec = Record(request, detached ? nil : result)
@@ -317,7 +350,7 @@ final class Desk: ObservableObject {
         }
     }
     func toggleFavorite() {
-        guard !privateNow, !request.input.trim.isEmpty else { return }
+        guard !privateNow, !incompletePrivateInput, !request.input.trim.isEmpty else { return }
         star.toggle()
         save()
         toast(star ? "已收藏" : "已取消收藏")
@@ -428,7 +461,7 @@ final class Desk: ObservableObject {
         isEditingAnswers = phase == .ask
     }
     func endSession() {
-        let wasPrivate = privateNow
+        let wasPrivate = privateNow || incompletePrivateInput
         stop(quiet: true)
         save()
         if wasPrivate {
@@ -530,7 +563,7 @@ final class Desk: ObservableObject {
         if !detached, let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
             previousSupplements = Array((previousSupplements + [currentSupplement]).suffix(12))
             previousBodies = Array((previousBodies + [previous]).suffix(12))
-            previousSettings = Array((previousSettings + [originalRequest.map(DraftContext.init)]).suffix(12))
+            previousSettings = Array((previousSettings + [currentVersion]).suffix(12))
         }
         originalRequest = request
         decisionSource = request
@@ -608,43 +641,63 @@ final class Desk: ObservableObject {
         finishLocal()
         toast("已按原话和选择生成本机版，可查看上一版")
     }
-    func previous() {
-        guard !dirty, !loading else { return }
-        if let last = previousBodies.popLast() {
-            if let context = previousSettings.popLast() ?? nil {
-                request = context.applying(to: request)
-                questions = Rules.questions(request) + questions.filter { $0.id.hasPrefix("ai.") }
-            } else {
-                // Old installations did not record answer metadata. Do not attach new choices to an older body.
-                clearAnswers()
-            }
-            decisionSource = request
-            originalRequest = request
-            adjustmentBase = nil
-            previousSupplement = nil
-            if let added = previousSupplements.popLast() ?? nil {
-                previousSupplement = added.text
-                var base = last
-                if let span = base.range(of: added.text, options: .backwards) { base.removeSubrange(span) }
-                adjustmentBase = (base, added.base.applying(to: request))
-            } else if cloudQuestions && !request.decisions.keys.contains(where: { $0.hasPrefix("ai.") }) {
-                adjustmentBase = (last, request)
-            }
-            result?.questions = questions
-            result?.notes = []
-            result?.interpretation = request.input
-            result?.body = last
-            result?.explanation = "已恢复上一版正文。请对照当前原话核对。"
-            result?.model = nil
-            result?.usage = nil
-            save()
+    func previous(_ distance: Int = 0) {
+        guard !dirty, !loading, let current = result?.body, previousBodies.indices.contains(distance) else { return }
+        let i = previousBodies.count - 1 - distance
+        if previousSettings.count != previousBodies.count {
+            previousSettings = Array(repeating: nil, count: previousBodies.count)
         }
+        if previousSupplements.count != previousBodies.count {
+            previousSupplements = Array(repeating: nil, count: previousBodies.count)
+        }
+        let keep = currentVersion
+        let latest = currentSupplement
+        let oldSupplement = previousSupplements.remove(at: i)
+        let last = previousBodies.remove(at: i)
+        let restored = previousSettings.remove(at: i)
+        if !current.trim.isEmpty && current != last {
+            previousBodies.append(current)
+            previousSettings.append(keep)
+            previousSupplements.append(latest)
+        }
+        if let context = restored {
+            request = context.applying(to: request)
+            questions = context.questions ?? (Rules.questions(request) + questions.filter { $0.id.hasPrefix("ai.") })
+        } else {
+            // Old installations did not record answer metadata. Do not attach new choices to an older body.
+            clearAnswers()
+        }
+        decisionSource = request
+        originalRequest = request
+        adjustmentBase = nil
+        previousSupplement = nil
+        if let added = oldSupplement {
+            previousSupplement = added.text
+            var base = last
+            if let span = base.range(of: added.text, options: .backwards) { base.removeSubrange(span) }
+            adjustmentBase = (base, added.base.applying(to: request))
+        } else if cloudQuestions && !request.decisions.keys.contains(where: { $0.hasPrefix("ai.") }) {
+            adjustmentBase = (last, request)
+        }
+        result?.questions = questions
+        result?.notes = []
+        result?.interpretation = request.input
+        result?.body = last
+        result?.explanation = "已恢复所选版本。请对照原话核对选择和操作范围。"
+        result?.model = nil
+        result?.usage = nil
+        editorSession = UUID()
+        save()
     }
     func preview() {
         error = ""
         changedInput()
         if let issue = request.issue {
             error = issue
+            return
+        }
+        if incompletePrivateInput && privacy == .normal {
+            error = "可能含未写完的联系方式或凭据，已暂停外发。"
             return
         }
         if privacy != .normal {

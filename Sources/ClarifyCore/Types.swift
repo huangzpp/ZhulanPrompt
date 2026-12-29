@@ -163,6 +163,7 @@ public struct Advice: Sendable, Codable, Equatable {
 public struct DraftContext: Codable, Equatable {
     public let output: Output, depth: Depth, voice: Voice, target: Target, language: OutputLanguage
     public let decisions: [String: String], skipped: Set<String>
+    public var questions: [Question]?
     public init(_ r: Request) {
         output = r.output
         depth = r.depth
@@ -184,7 +185,11 @@ public struct DraftContext: Codable, Equatable {
         return next
     }
     public var sensitive: Bool {
-        (Array(decisions.keys) + Array(decisions.values) + Array(skipped)).contains { Privacy.assess($0) != .normal }
+        var fields = Array(decisions.keys) + Array(decisions.values) + Array(skipped)
+        if let questions {
+            fields += questions.flatMap { [$0.id, $0.text, $0.prerequisite ?? "", $0.reason] + $0.options }
+        }
+        return fields.contains { Privacy.assess($0) != .normal || Privacy.unfinishedPrivateField($0) }
     }
 }
 public struct Supplement: Codable, Equatable {
@@ -277,12 +282,28 @@ public enum Privacy: String {
     // Existence only. The last character before @ is enough for the original unanchored test.
     private static let email = try! NSRegularExpression(
         pattern: #"[\w.+-]@[\w.-]+\.\w{2,}"#, options: .caseInsensitive)
+    private static let partialEmail = try! NSRegularExpression(pattern: #"[\w.+-]@[\w.-]*(?=$|[^\w.-])"#)
+    private static let partialSecret = try! NSRegularExpression(
+        pattern:
+            #"(?:手机|联系电话|电话|身份证号|验证[码碼])\s*[：:=]?\s*[\d -]{2,}(?=$|[^\d -])|(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|密钥|验证码)["']?\s*[:：=]\s*["']?\s*(?=$|[\n，。；、,;])"#,
+        options: [.caseInsensitive, .anchorsMatchLines])
     /// Stop retaining edits as soon as an address, phone or credential assignment is underway.
     public static func unfinishedPrivateField(_ text: String) -> Bool {
-        if text.utf8.contains(64) && text.matches(#"[\w.+-]@[\w.-]*(?:\s|$|[，。；、])"#) { return true }
-        return text.matches(
-            #"(?:手机|联系电话|电话|身份证号|验证[码碼])\s*[：:=]?\s*[\d -]{2,}[\s]*$|(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|密钥|验证码)\s*[:：=]\s*["']?\s*$"#
-        )
+        guard !text.isEmpty else { return false }
+        let hasAt = text.utf8.contains(64)
+        guard
+            hasAt || text.contains(":") || text.contains("=") || text.contains("：")
+                || text.rangeOfCharacter(from: .decimalDigits) != nil
+        else { return false }
+        let n = text.utf16.count
+        let source = n < 384 ? text : NSString(characters: Array(text.utf16), length: n) as String
+        let range = NSRange(location: 0, length: n)
+        if hasAt && partialEmail.firstMatch(in: source, range: range) != nil { return true }
+        return partialSecret.firstMatch(in: source, range: range) != nil
+    }
+    /// Stronger than the typing-time check. No unfinished private fields cross this boundary.
+    public static func canShare(_ text: String) -> Bool {
+        assess(text) == .normal && !unfinishedPrivateField(text)
     }
     public static func assess(_ s: String) -> Self {
         guard !s.isEmpty else { return .normal }

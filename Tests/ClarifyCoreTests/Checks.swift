@@ -112,6 +112,20 @@ func runChecks() throws {
     verify(Privacy.assess("me@example.net") == .internalData, "email protected")
     verify(Privacy.assess("联系 13800000000") == .internalData, "phone protected")
     verify(Privacy.assess("token 容量有多大？") == .normal, "benign discussion")
+    for value in [
+        "邮件地址 sample@example，更多信息待定", "手机：1380\n后续还有一栏", "password:", "合成账号 demo@", "电话 13", "# mock token=\n继续",
+    ] {
+        verify(!Privacy.canShare(value), "partial private field")
+    }
+    let composed = String(repeating: "书柜里有三种练习工具。", count: 1100)
+    verify(!Privacy.canShare(composed + "demo@example, 注释"), "partial contact at the end of a long input")
+    verify(Privacy.canShare(composed + "API 有 8 项选项，令牌计数为 25。"), "ordinary long input")
+    verify((try? ModelWriter.prepare(Request("整理 sample@example 内容"))) == nil, "do not submit a partly typed email")
+    verify(
+        Rules.recommendation(Question("ai.reader", "谁来读？", ["立刻汇款", "组内"], "")) == nil,
+        "unfamiliar model recommendation needs explicit choice")
+    verify(
+        Rules.recommendation(Question("ai.writer", "什么语气？", ["正式", "简洁"], "")) == "正式", "safe tone can be selected")
     verify(Privacy.assess("-----BEGIN PRIVATE KEY-----") == .credential, "key block")
     r = Request("一般性问题")
     r.previous = "密钥=synthetic_demo"

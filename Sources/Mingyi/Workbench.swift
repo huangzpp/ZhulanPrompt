@@ -97,7 +97,7 @@ struct Workbench: View {
             Spacer()
             if !desk.quick {
                 IconAction(desk.star ? "star.fill" : "star", "收藏本条", active: desk.star) { desk.toggleFavorite() }
-                    .disabled(desk.privateNow || desk.request.input.trim.isEmpty)
+                    .disabled(desk.privateNow || desk.incompletePrivateInput || desk.request.input.trim.isEmpty)
             }
             TextAction(
                 desk.privateNow ? "无痕" : "本机历史", desk.privateNow ? "eye.slash" : "internaldrive",
@@ -342,9 +342,13 @@ struct ComposeView: View {
                         .padding(.horizontal, 13).padding(.bottom, 11)
                     }
                     .card(corner: 17, raised: true)
-                    if desk.privacy != .normal {
-                        Label(desk.privacy.message, systemImage: "lock.fill").foregroundStyle(Color.warningInk)
-                            .font(.callout).padding(.top, 12)
+                    if desk.privacy != .normal || desk.incompletePrivateInput {
+                        Label(
+                            desk.privacy == .normal ? "可能含未写完的联系方式或凭据，暂停外发和保存。" : desk.privacy.message,
+                            systemImage: "lock.fill"
+                        )
+                        .foregroundStyle(Color.warningInk)
+                        .font(.callout).padding(.top, 12)
                     } else if desk.request.language != .chinese {
                         Text("翻译与双语请用 Codex 精修。本机只整理原语言。").font(.caption).foregroundStyle(Color.dim).padding(.top, 9)
                     } else if !desk.showFacts && !desk.request.facts.isEmpty {
@@ -368,7 +372,8 @@ struct ComposeView: View {
                         }
                         Spacer(minLength: 0)
                         TextAction("Codex 精修", "sparkles", .quiet) { desk.preview() }
-                            .disabled(!desk.canSubmit || desk.privacy != .normal).help("先查看要发送的内容，确认后才使用现有额度")
+                            .disabled(!desk.canSubmit || desk.privacy != .normal || desk.incompletePrivateInput)
+                            .help("先查看要发送的内容，确认后才使用现有额度")
                         TextAction("本机整理  ⌘↩", "arrow.up", .solid) { desk.local() }.disabled(!desk.canSubmit)
                             .help("不联网，按本机规则检查和整理")
                     }

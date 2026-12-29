@@ -102,16 +102,18 @@ public final class Library {
         guard fm.fileExists(atPath: preferences.path) else { return Preferences() }
         try check(preferences)
         let value = try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: preferences))
-        guard Privacy.assess(value.guidance) == .normal else { throw LibraryIssue.protected }
+        guard Privacy.canShare(value.guidance) else { throw LibraryIssue.protected }
         return value
     }
     public func save(_ value: Preferences) throws {
-        guard Privacy.assess(value.guidance) == .normal else { throw LibraryIssue.protected }
+        guard Privacy.canShare(value.guidance) else { throw LibraryIssue.protected }
         try write(value, to: preferences)
     }
     public func save(_ rec: Record, privateMode: Bool) throws {
         guard !privateMode else { return }
-        guard !rec.sensitive else { throw LibraryIssue.protected }
+        guard !rec.sensitive, !Privacy.unfinishedPrivateField(rec.request.content) else {
+            throw LibraryIssue.protected
+        }
         try write(rec, to: records.appendingPathComponent(rec.id.uuidString + ".json"))
     }
     public func trash(_ id: UUID) throws {

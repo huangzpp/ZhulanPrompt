@@ -6,6 +6,7 @@ struct ReviewView: View {
     @State private var compare = true
     @State private var more = false
     @State private var showPrevious = false
+    @State private var distance = 0
     var body: some View {
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 13) {
@@ -20,11 +21,17 @@ struct ReviewView: View {
                     }
                     Spacer()
                     if !desk.previousBodies.isEmpty && !desk.dirty {
-                        IconAction("clock.arrow.circlepath", "查看上一版") { showPrevious = true }
-                            .popover(isPresented: $showPrevious) { previousVersion }
+                        IconAction("clock.arrow.circlepath", "浏览保留的正文版本") {
+                            distance = 0
+                            showPrevious = true
+                        }
+                        .popover(isPresented: $showPrevious) { previousVersion }
                     }
                     IconAction("rectangle.split.2x1", "原话对照", active: compare) { compare.toggle() }
                     outputMenu
+                }
+                if let warning = desk.privacyNotice {
+                    Label(warning, systemImage: "lock.fill").font(.callout).foregroundStyle(Color.warningInk)
                 }
                 if desk.dirty {
                     HStack {
@@ -102,7 +109,7 @@ struct ReviewView: View {
                 HStack(spacing: 9) {
                     if desk.result?.model == nil || desk.dirty {
                         TextAction("Codex 精修", "sparkles", .quiet, small: desk.quick) { desk.preview() }
-                            .disabled(!desk.canSubmit || desk.privacy != .normal)
+                            .disabled(!desk.canSubmit || desk.privacy != .normal || desk.incompletePrivateInput)
                             .help("根据原话和已确认选项重新生成，先预览发送内容")
                     } else if !desk.quick {
                         TextAction("改需求", "pencil", .plain) { desk.phase = .write }
@@ -177,12 +184,23 @@ struct ReviewView: View {
     }
     private var previousVersion: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("上一版正文").font(.headline)
-            if desk.previousChoicesDiffer {
+            let count = desk.previousBodies.count
+            let index = count - 1 - distance
+            HStack {
+                Text(distance == 0 ? "上一版正文" : "更早的正文").font(.headline)
+                Spacer()
+                if count > 1 {
+                    IconAction("chevron.left", "更早") { distance += 1 }.disabled(index <= 0)
+                    Text("\(max(0,index+1)) / \(count)").font(.caption).monospacedDigit()
+                    IconAction("chevron.right", "较新") { distance -= 1 }.disabled(distance <= 0)
+                }
+            }
+            if desk.choicesDiffer(distance) {
                 Text("这一版的选择记录不同。恢复时一并切换，旧版缺少记录时清空选择。请核对操作范围。").font(.callout).foregroundStyle(Color.warningInk)
             }
             ScrollView {
-                Text(desk.previousBodies.last ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                Text(desk.previousBodies.indices.contains(index) ? desk.previousBodies[index] : "")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled).lineSpacing(5)
             }
             HStack {
@@ -190,11 +208,11 @@ struct ReviewView: View {
                 Spacer()
                 TextAction("恢复这一版", "clock.arrow.circlepath", .solid) {
                     showPrevious = false
-                    desk.previous()
+                    desk.previous(distance)
                 }
             }
         }
-        .padding(19).frame(width: 380, height: 310)
+        .padding(19).frame(width: 398, height: 334)
     }
     private func reviewChecks(_ a: Advice) -> some View {
         ScrollView {

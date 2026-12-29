@@ -99,7 +99,7 @@ public enum ModelWriter {
         guard r.issue == nil else { throw ModelProblem.invalid }
         let message = payload(r, custom: custom)
         guard !message.isEmpty else { throw ModelProblem.invalid }
-        guard Privacy.assess(r.content) == .normal && Privacy.assess(message) == .normal else {
+        guard Privacy.canShare(r.content) && Privacy.canShare(message) else {
             throw ModelProblem.privacy
         }
         return instructions(r) + "\n\n" + message

@@ -189,8 +189,15 @@ public enum Rules {
     public static func recommendation(_ q: Question) -> String? {
         let items = ([q.text] + q.options).joined(separator: " ")
         if q.id.hasPrefix("ai.") {
-            // Model choices are untrusted. Batch-select only conventional editorial decisions.
-            guard
+            // A model can phrase an action as an editorial question. Only exact, ordinary
+            // writing choices are eligible. Unknown answers can always be selected by hand.
+            let accepted: Set<String> = [
+                "组内", "项目组", "项目成员", "团队", "内部同事", "同事", "组员", "同学", "负责人", "内部读者", "技术读者", "普通读者", "非专业读者", "自己",
+                "自己看",
+                "简明", "简洁", "正式", "轻松", "自然", "专业", "中性", "客观", "口语化", "书面语", "简短", "精简", "详细", "一句话", "一段话", "分点",
+                "短句", "短段落", "列表", "表格", "中文", "英文", "中英对照",
+            ]
+            guard let initial = q.options.first, accepted.contains(initial.trim),
                 q.text.matches(
                     #"读者|受众|谁(?:会|来|在|将|要|负责)?(?:看|读|阅读)|面向谁|给谁看|语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|audience|tone|length|writing style"#
                 ),

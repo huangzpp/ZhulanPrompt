@@ -89,7 +89,7 @@ struct Interview: View {
                 Spacer(minLength: 0)
                 if desk.cloudQuestions || desk.outstanding.isEmpty {
                     TextAction("Codex 精修", "sparkles", .quiet, small: desk.quick) { desk.preview() }
-                        .disabled(desk.privacy != .normal || !desk.canSubmit)
+                        .disabled(desk.privacy != .normal || desk.incompletePrivateInput || !desk.canSubmit)
                 }
                 if !desk.outstanding.isEmpty {
                     TextAction("全部按推荐", "checkmark", .solid, small: desk.quick) { desk.recommended() }

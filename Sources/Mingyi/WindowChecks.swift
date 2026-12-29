@@ -77,6 +77,22 @@
                 editor.selectAll(nil)
                 editor.insertText("替换后的需求", replacementRange: editor.selectedRange())
                 check(desk.request.input == "替换后的需求", "editing existing content")
+                editor.setMarkedText(
+                    "li", selectedRange: NSRange(location: 2, length: 0), replacementRange: editor.selectedRange())
+                check(editor.hasMarkedText(), "native composition is marked")
+                if let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: main.windowNumber, context: nil, characters: "\r",
+                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+                {
+                    _ = main.performKeyEquivalent(with: event)
+                    check(
+                        desk.phase == .write && desk.result == nil && editor.hasMarkedText(),
+                        "command return waits for composition")
+                } else {
+                    check(false, "native composition event")
+                }
+                editor.unmarkText()
             }
             desk.reset()
             desk.prefs.appearance = .light
@@ -152,6 +168,12 @@
             desk.recommended()
             desk.finishLocal()
             await shot(main, "small-review")
+            let copyBefore = desk.result?.body
+            desk.result?.body = "合成收件箱地址：demo@example"
+            check(desk.privacyNotice != nil && desk.privateNow, "partial sensitive edit is visible")
+            await shot(main, "small-private")
+            desk.result?.body = copyBefore ?? ""
+            check(desk.privacyNotice == nil && !desk.privateNow, "restoring plain draft clears notice")
             main.setContentSize(NSSize(width: 1080, height: 733))
             desk.reset()
             desk.prefs.appearance = .light
@@ -304,6 +326,39 @@
             check(
                 last.request.decisions[question.id] == "甲组" && last.result?.body.contains("甲组") == true
                     && last.usable, "restore version and choices atomically")
+            check(last.previousBodies.last == body, "restore keeps later handwritten draft")
+            last.previous()
+            check(
+                last.request.decisions[question.id] == "乙组" && last.result?.body == body,
+                "restore the newer version without losing its answer")
+            let timeline = Desk(store: store)
+            timeline.reset(Request("整理练习"))
+            let color = Question("ai.色调", "哪种色调？", ["暖色", "冷色"], "影响配色")
+            for index in 0...14 {
+                let q = index == 3 ? color : question
+                timeline.publish(
+                    Advice(
+                        "第" + String(index) + "份", explanation: "本机回归", interpretation: "整理练习", model: "Fixture",
+                        questions: [q]))
+            }
+            check(
+                timeline.previousBodies.count == 12 && timeline.previousBodies.first == "第2份", "version history bound"
+            )
+            timeline.previous(10)
+            check(
+                timeline.result?.body == "第3份" && timeline.questions == [color]
+                    && timeline.previousBodies.last == "第14份", "nonadjacent restore synchronizes the old question set"
+            )
+            let relaunched = Desk(store: store)
+            if let row = relaunched.history.first(where: { $0.id == timeline.current }) {
+                relaunched.open(row)
+                relaunched.previous()
+                check(
+                    relaunched.result?.body == "第14份" && relaunched.questions == [question]
+                        && relaunched.previousBodies.last == "第3份", "restart preserves navigated versions")
+            } else {
+                check(false, "relaunch multiple revisions")
+            }
             last.startCopy(archived)
             check(
                 last.request.decisions.isEmpty && last.request.facts.isEmpty && last.request.skipped.isEmpty
