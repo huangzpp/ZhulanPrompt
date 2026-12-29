@@ -3,7 +3,7 @@ import SwiftUI
 
 struct Interview: View {
     @ObservedObject var desk: Desk
-    @State private var showOriginal = false
+    @ViewState private var showOriginal = false
     private var visible: [Question] {
         Array(desk.visibleQuestions.prefix(desk.isEditingAnswers ? 20 : 3))
     }
@@ -106,10 +106,10 @@ struct Interview: View {
 private struct QuestionCard: View {
     @ObservedObject var desk: Desk
     let question: Question
-    @State private var multi = false
-    @State private var checked = Set<String>()
-    @State private var custom = ""
-    @State private var editing = false
+    @ViewState private var multi = false
+    @ViewState private var checked = Set<String>()
+    @ViewState private var custom = ""
+    @ViewState private var editing = false
     var body: some View {
         let selected = desk.request.decisions[question.id]
         VStack(alignment: .leading, spacing: 11) {

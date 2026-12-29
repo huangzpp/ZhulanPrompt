@@ -59,6 +59,7 @@ struct Workbench: View {
             case .preferences: PreferencesView(desk: desk, settings: desk.prefs)
             case .help: HelpView(desk: desk)
             case .handoff: ExportView(desk: desk)
+            case .changes: RevisionSheet(desk: desk)
             }
         }
         .alert(
@@ -124,8 +125,8 @@ private struct WindowTheme: NSViewRepresentable {
 }
 private struct Sidebar: View {
     @ObservedObject var desk: Desk
-    @State private var query = ""
-    @State private var fav = false
+    @ViewState private var query = ""
+    @ViewState private var fav = false
     var filtered: [Record] {
         desk.history.filter { r in
             (!fav || r.starred)
@@ -220,7 +221,7 @@ private struct Sidebar: View {
 private struct HistoryRow: View {
     @ObservedObject var desk: Desk
     let record: Record
-    @State var over = false
+    @ViewState var over = false
     var body: some View {
         Button {
             desk.open(record)
@@ -247,7 +248,9 @@ private struct HistoryRow: View {
         .buttonStyle(.plain).onHover { over = $0 }.help(record.request.title)
         .contextMenu {
             Button("打开") { desk.open(record) }
-            if record.generatedFor == nil, let result = record.result { Button("复制成稿") { desk.copy(result.body) } }
+            if record.generatedFor == nil, let result = record.result, record.request.respectsLock(result.body) {
+                Button("复制成稿") { desk.copy(result.body) }
+            }
             Button("作为新需求") { desk.startCopy(record) }
             Divider()
             Button("移到废纸篓", role: .destructive) { desk.deleteTarget = record }
@@ -256,7 +259,7 @@ private struct HistoryRow: View {
 }
 struct ComposeView: View {
     @ObservedObject var desk: Desk
-    @State private var options = false
+    @ViewState private var options = false
     var body: some View {
         GeometryReader { geo in
             let compact = desk.quick || geo.size.height < 580 || desk.request.kind == .repair || desk.showFacts
@@ -269,7 +272,7 @@ struct ComposeView: View {
                                     .font(.system(size: compact ? 24 : 29, weight: .semibold))
                                     .foregroundStyle(Color.deep)
                                 if !compact {
-                                    Text("直接说想法，明意帮你理清目标、补上遗漏。").font(.system(size: 14)).foregroundStyle(Color.dim)
+                                    Text("本机整理不联网。需要改写或翻译时，选 Codex 精修，确认后才发送。").font(.system(size: 14)).foregroundStyle(Color.dim)
                                 }
                             }
                             Spacer()
@@ -298,8 +301,9 @@ struct ComposeView: View {
                     VStack(spacing: 0) {
                         if desk.request.kind == .compose {
                             Writer(
-                                text: $desk.request.input, placeholder: "把想法写在这里，也可以用系统听写…", font: 16,
-                                focus: desk.focusKey, action: { desk.local() }, escape: { desk.stop() }
+                                text: $desk.request.input, placeholder: "像平时说话一样写在这里，想保留的细节也一起告诉我…", font: 16,
+                                focus: desk.focusKey, action: { desk.local() }, escape: { desk.stop() },
+                                connect: { [weak owner = desk] in owner?.sourceEditor = $0 }
                             )
                             .id(desk.editorSession)
                             .frame(
@@ -311,6 +315,18 @@ struct ComposeView: View {
                         } else {
                             repairInputs
                         }
+                        if let phrase = desk.request.lockedPhrase {
+                            HStack(spacing: 7) {
+                                Image(systemName: "lock.fill")
+                                Text("逐字保留").fontWeight(.medium)
+                                Text(phrase).lineLimit(1).truncationMode(.middle).help(phrase)
+                                Spacer()
+                                IconAction("xmark", "解除锁定") { desk.request.lock(nil) }
+                            }
+                            .font(.callout).foregroundStyle(Color.lake)
+                            .padding(.horizontal, 10).background(Color.mist, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.horizontal, 15).padding(.bottom, 6)
+                        }
                         if desk.showFacts {
                             Divider().padding(.horizontal, 16)
                             Writer(
@@ -321,11 +337,25 @@ struct ComposeView: View {
                             .onChange(of: desk.request.facts) { _, _ in desk.changedInput() }
                         }
                         HStack(spacing: 7) {
-                            IconAction(
-                                "text.badge.plus", desk.showFacts ? "折叠补充材料" : "补充材料与限制",
-                                active: desk.showFacts || !desk.request.facts.isEmpty
-                            ) { desk.showFacts.toggle() }
+                            if !desk.quick && geo.size.width > 630 {
+                                TextAction(
+                                    desk.showFacts ? "收起材料" : desk.request.facts.isEmpty ? "补充材料" : "已附材料",
+                                    desk.showFacts ? "chevron.up" : "text.badge.plus",
+                                    desk.showFacts || !desk.request.facts.isEmpty ? .highlight : .plain, small: true
+                                ) { desk.showFacts.toggle() }
+                            } else {
+                                IconAction(
+                                    "text.badge.plus", desk.showFacts ? "折叠补充材料" : "补充材料与限制",
+                                    active: desk.showFacts || !desk.request.facts.isEmpty
+                                ) { desk.showFacts.toggle() }
+                            }
                             if desk.request.kind == .compose {
+                                if !desk.request.input.isEmpty {
+                                    TextAction(desk.request.lockedPhrase == nil ? "锁定原句" : "重选原句", "lock", .plain, small: true) {
+                                        desk.lockSelection()
+                                    }
+                                    .help("先选中一段文字，精修时逐字保留，最多 300 字")
+                                }
                                 IconAction("mic", "系统听写") { startDictation() }
                                 if !desk.quick && desk.request.input.trim.isEmpty {
                                     Text("系统听写").font(.system(size: 12)).foregroundStyle(Color.dim)
@@ -366,14 +396,14 @@ struct ComposeView: View {
                                     desk.phase = .review
                                 }
                             } else {
-                                Text(desk.request.depth.summary).font(.system(size: 12)).foregroundStyle(Color.dim)
-                                    .lineLimit(1)
+                                Text(inputHint)
+                                    .font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
                         TextAction("Codex 精修", "sparkles", .quiet) { desk.preview() }
                             .disabled(!desk.canSubmit || desk.privacy != .normal || desk.incompletePrivateInput)
-                            .help("先查看要发送的内容，确认后才使用现有额度")
+                            .help("⇧⌘↩ 先预览发送内容，确认后才使用现有额度")
                         TextAction("本机整理  ⌘↩", "arrow.up", .solid) { desk.local() }.disabled(!desk.canSubmit)
                             .help("不联网，按本机规则检查和整理")
                     }
@@ -394,6 +424,12 @@ struct ComposeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+    }
+    private var inputHint: String {
+        guard !desk.request.input.trim.isEmpty else { return desk.request.depth.summary }
+        let category = desk.request.activeScenario
+        if category == .life && desk.request.scenario == .automatic { return desk.request.depth.summary }
+        return category.rawValue + " · " + desk.request.depth.summary
     }
     private var repairInputs: some View {
         VStack(alignment: .leading, spacing: 11) {

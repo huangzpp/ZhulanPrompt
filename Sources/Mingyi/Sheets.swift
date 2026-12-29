@@ -20,10 +20,10 @@ private struct SheetHeading: View {
 
 struct CloudSheet: View {
     @ObservedObject var desk: Desk
-    @State private var full = false
-    @State private var includeMaterial = true
-    @State private var includePreference = true
-    @State private var includeChoices = true
+    @ViewState private var full = false
+    @ViewState private var includeMaterial = true
+    @ViewState private var includePreference = true
+    @ViewState private var includeChoices = true
     private var proposal: Submission {
         Submission(
             desk.request, questions: desk.questions, material: includeMaterial, preference: includePreference,
@@ -76,8 +76,8 @@ struct CloudSheet: View {
 
 struct PreferencesView: View {
     @ObservedObject var desk: Desk
-    @State var settings: Preferences
-    @State private var trusted = false
+    @ViewState var settings: Preferences
+    @ViewState private var trusted = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeading(title: "明意设置", caption: "保存后，新的需求会沿用这些偏好。当前明确要求始终优先。")
@@ -170,7 +170,7 @@ struct PreferencesView: View {
 
 struct HelpView: View {
     @ObservedObject var desk: Desk
-    @State private var copied = ""
+    @ViewState private var copied = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeading(title: "留在原来的对话里", caption: "在能加载明意技能的 Codex 对话中，把下面任意一句放在需求前面。也可让它整理上一条需求。")
@@ -192,7 +192,7 @@ struct HelpView: View {
                         "在支持文本服务的编辑框选中一段文字，用右键「服务 → 用明意整理选中内容」。也可在明意运行时按 ⌃⌥\(desk.prefs.shortcutKey) 打开快捷窗口。预览后选择复制或替换，发送由你决定。"
                     )
                     Caption("本机还是 Codex", "sparkles")
-                    Text("⌘↩ 使用本机规则，适合快速整理和敏感材料。要理解复杂语境、改写或翻译，点「Codex 精修」，查看将发送的文字后确认。Esc 可停止。")
+                    Text("⌘↩ 在本机整理。⇧⌘↩ 先预览，再确认是否交给 Codex 精修。Esc 可停止。选中原话里不能改动的一段，点「锁定原句」可逐字保留。成稿页按 ⇧⌘D 看改动，⇧⌘C 复制正文。")
                     Caption("使用系统听写", "mic")
                     Text("在输入框使用系统听写。转写后先核对名称、数字和单位。听写的联网情况依系统和语言而定，私人信息建议手动输入。")
                 }
@@ -223,8 +223,8 @@ struct HelpView: View {
 
 struct ExportView: View {
     @ObservedObject var desk: Desk
-    @State private var package = false
-    @State private var original = false
+    @ViewState private var package = false
+    @ViewState private var original = false
     private var text: String {
         package ? Export.handoff(desk.focusedRecord, includeInput: original) : desk.result?.body ?? ""
     }

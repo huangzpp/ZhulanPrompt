@@ -3,18 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 swift build -j 3
-bin=$(swift build --show-bin-path)
+source scripts/core-link.sh
 mkdir -p out/checks
 work=$(mktemp -d "$PWD/out/checks/followup-XXXXXXXX")
 mkdir -p "$work"/{home,tmp}
 echo "Evidence $work"
-swiftc -j 2 -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 -I "$bin/Modules" \
-    Tests/FollowupTests/Decode.swift "$bin"/ClarifyCore.build/*.swift.o -o "$work/decoder"
+swiftc -j 2 -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 -I "$coreModules" \
+    Tests/FollowupTests/Decode.swift "${coreObjects[@]}" -o "$work/decoder"
 "$work/decoder" | tee "$work/decode.log"
 for driver in Compare Followup; do
-    swiftc -j 2 -swift-version 5 -D DEBUG -parse-as-library -target arm64-apple-macosx14.0 -I "$bin/Modules" \
+    swiftc -j 2 -swift-version 5 -D DEBUG -parse-as-library -target arm64-apple-macosx14.0 -I "$coreModules" \
         Sources/Mingyi/{App,Components,Desk,Interview,Review,Selection,Sheets,Workbench}.swift \
-        "Tests/FollowupTests/$driver.swift" "$bin"/ClarifyCore.build/*.swift.o -o "$work/$driver"
+        "Tests/FollowupTests/$driver.swift" "${coreObjects[@]}" -o "$work/$driver"
     folder="$work/$driver-evidence"
     mkdir "$folder"
     if [[ "$driver" == Compare ]];then

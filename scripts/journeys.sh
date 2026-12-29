@@ -3,15 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 swift build -j 3
-bin=$(swift build --show-bin-path)
+source scripts/core-link.sh
 mkdir -p out/checks
 base=$(mktemp -d "$PWD/out/checks/regression-XXXXXXXX")
 dir="$base/independent/evidence-local"
 mkdir -p "$dir" "$base/out/home" "$base/out/tmp"
 cp Tests/JourneyTests/verify_evidence.py "$base/independent"
-swiftc -j 2 -swift-version 5 -D DEBUG -parse-as-library -target arm64-apple-macosx14.0 -I "$bin/Modules" \
+swiftc -j 2 -swift-version 5 -D DEBUG -parse-as-library -target arm64-apple-macosx14.0 -I "$coreModules" \
     Sources/Mingyi/{App,Components,Desk,Interview,Review,Selection,Sheets,Workbench}.swift \
-    Tests/JourneyTests/*.swift "$bin"/ClarifyCore.build/*.swift.o -o "$base/runner"
+    Tests/JourneyTests/*.swift "${coreObjects[@]}" -o "$base/runner"
 export HOME="$base/out/home" TMPDIR="$base/out/tmp/" CFFIXED_USER_HOME="$base/out/home"
 echo "Evidence $dir"
 "$base/runner" --ui-check "$dir" | tee "$dir/checks.log"

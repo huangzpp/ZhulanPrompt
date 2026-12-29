@@ -5,7 +5,10 @@ import Foundation
 public enum Delivery {
     public static func asksForInstructions(_ r: Request) -> Bool {
         guard r.kind == .compose, r.output == .general else { return false }
-        let s = r.input.trim
+        // “做一个提示词优化器” asks for software, not for a prompt.
+        let s = r.input.trim.replacingOccurrences(
+            of: #"提示词(?:优化器|编辑器|管理器|生成器|工具|助手|库)|prompt\s+(?:optimizer|manager|editor|generator|library)\b"#,
+            with: "工具", options: [.regularExpression, .caseInsensitive])
         if s.matches(#"(?:同时|并且|另外|随后|写完后|生成后|完成后)(?:请|你|也|再|还要|直接){0,4}(?:执行|实施|动手|帮我|落实|修改|开发|完成)"#) {
             return false
         }

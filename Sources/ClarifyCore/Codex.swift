@@ -4,7 +4,7 @@ import Security
 
 public enum ModelProblem: Error, LocalizedError {
     case unavailable, login, unsafe, timedOut, cancelled, failed, invalid, overlimit, toolAttempt, privacy,
-        unsafeReply, reversedScope, tooLong
+        unsafeReply, reversedScope, tooLong, missingPhrase
     public var errorDescription: String? {
         switch self {
         case .unavailable: return "找不到签名验证通过的 Codex 原生程序，可继续使用本机整理。"
@@ -19,6 +19,7 @@ public enum ModelProblem: Error, LocalizedError {
         case .privacy: return "材料可能含敏感信息，请先移除。未发送。"
         case .reversedScope: return "精修稿可能反转了原话中的禁止事项，已拦下。请保留原话或用本机整理。"
         case .unsafeReply: return "模型回复可能包含敏感信息，结果已丢弃。"
+        case .missingPhrase: return "精修稿没有逐字保留锁定原句，已保留原稿。请重试或用本机整理。"
         case .tooLong: return "内容过长，请删减后重试。"
         }
     }

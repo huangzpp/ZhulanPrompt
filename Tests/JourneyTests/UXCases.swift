@@ -87,16 +87,17 @@ extension WindowChecks {
             }.sorted{ $0.convert($0.bounds,to:nil).midX < $1.convert($1.bounds,to:nil).midX }
         }
         try await shot(w,"preview-toggle-start")
-        guard checkboxes().count==4, checkboxes().map({$0.state})==[.on,.on,.on,.off] else {
-            obs("U06","System checkbox controls not found, skip native toggles")
-            w.close()
-            return
-        }
+        // Recent SwiftUI draws the checkbox itself. Always tap the real labels
+        // in this panel and verify the resulting text, even without NSButton peers.
+        let native = checkboxes().count == 4
+        guard text() == Submission(d.request,questions:d.questions).preview,
+              !native || checkboxes().map({$0.state}) == [.on,.on,.on,.off]
+        else { throw LibraryIssue.unreadable }
         var mask=7
         for target in [6,4,5,1,0,2,3,7] {
             let index=(mask ^ target).trailingZeroBitCount
             let buttons=checkboxes()
-            guard buttons.count==4,index<3 else {throw LibraryIssue.unreadable}
+            guard !native || buttons.count==4,index<3 else {throw LibraryIssue.unreadable}
             w.localTap([55,148,250][index],92)
             await settle()
             mask=target
@@ -104,7 +105,7 @@ extension WindowChecks {
             expect("U1\(target)-native-choice",text()==plan.preview && !d.loading && d.result==nil,"mask=\(target), actual=\(checkboxes().map{$0.state.rawValue}), length=\(text().count)")
             if target==0 {try await shot(w,"preview-toggle-removed")}
         }
-        guard checkboxes().count==4 else {throw LibraryIssue.unreadable}
+        guard !native || checkboxes().count==4 else {throw LibraryIssue.unreadable}
         w.localTap(494,92)
         await settle()
         let full=Submission(d.request,questions:d.questions).message

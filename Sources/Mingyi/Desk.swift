@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 enum Screen { case write, ask, review }
 enum Modal: String, Identifiable {
-    case cloud, preferences, help, handoff
+    case cloud, preferences, help, handoff, changes
     var id: String { rawValue }
 }
 enum Sample: String, CaseIterable, Identifiable {
@@ -69,6 +69,7 @@ enum Sample: String, CaseIterable, Identifiable {
 final class Desk: ObservableObject {
     @Published var request = Request() {
         didSet {
+            missingCache = nil
             requestPrivacy = nil
             requestPartial = nil
             currentSensitive = nil
@@ -77,6 +78,7 @@ final class Desk: ObservableObject {
     @Published var result: Advice? {
         didSet {
             currentSensitive = nil
+            missingCache = nil
             bodyPrivacy = nil
             partialBody = nil
         }
@@ -108,6 +110,7 @@ final class Desk: ObservableObject {
     @Published var selection: SelectionTicket?
     @Published var deleteTarget: Record?
     @Published var isEditingAnswers = false
+    weak var sourceEditor: NSTextView?
     var onCloseQuick: (() -> Void)?
     var useService: ((String) -> Void)?
     var didSaveSettings: (() -> Void)?
@@ -126,6 +129,7 @@ final class Desk: ObservableObject {
         guard let originalRequest else { return nil }
         var context = DraftContext(originalRequest)
         context.questions = result?.questions
+        context.sourceModel = result?.model
         return context
     }
     var previousChoicesDiffer: Bool { choicesDiffer(0) }
@@ -135,6 +139,7 @@ final class Desk: ObservableObject {
             return !previousBodies.isEmpty
         }
         return context.decisions != request.decisions || context.skipped != request.skipped
+            || context.lockedPhrase != request.lockedPhrase
     }
     private var previousSupplement: String? { didSet { currentSensitive = nil } }
     private var detached = false { didSet { currentSensitive = nil } }
@@ -207,6 +212,14 @@ final class Desk: ObservableObject {
         if versionsSensitive == nil { versionsSensitive = focusedRecord.versionsSensitive }
         return versionsSensitive != false
     }
+    private var missingCache: [String]?
+    var missingMeasures: [String] {
+        guard !dirty, let result, request.kind == .compose else { return [] }
+        if let missingCache { return missingCache }
+        let issues = RevisionDiff.missingMeasures(in: request.input, comparedWith: result.body)
+        missingCache = issues
+        return issues
+    }
     var dirty: Bool { result != nil && (detached || originalRequest != request) }
     var cloudQuestions: Bool { questions.contains { $0.id.hasPrefix("ai.") } }
     var suggestStages: Bool {
@@ -231,7 +244,7 @@ final class Desk: ObservableObject {
     var canSubmit: Bool { request.valid && !loading && privacy != .credential }
     var usable: Bool {
         guard let text = result?.body, !text.trim.isEmpty, !loading, !dirty else { return false }
-        return currentBodyPrivacy != .credential
+        return currentBodyPrivacy != .credential && request.respectsLock(text)
     }
     var focusedRecord: Record {
         var rec = Record(request, detached ? nil : result)
@@ -402,8 +415,20 @@ final class Desk: ObservableObject {
         isEditingAnswers = false
         focusKey = UUID()
     }
+    func lockSelection() {
+        guard phase == .write, !loading, request.kind == .compose, let editor = sourceEditor,
+            editor.window != nil, !editor.hasMarkedText(), editor.string.utf16.elementsEqual(request.input.utf16),
+            let range = Range(editor.selectedRange(), in: request.input), !range.isEmpty else {
+            toast("先在原话里选中需要逐字保留的文字")
+            return
+        }
+        let phrase = String(request.input[range])
+        guard request.lock(phrase) else { toast("请选中 1 至 300 字的连续原文"); return }
+        error = ""
+    }
     func changeKind(_ kind: Kind) {
         guard kind != request.kind else { return }
+        request.lock(nil)
         request.kind = kind
         changedInput()
         questions = []
@@ -415,6 +440,7 @@ final class Desk: ObservableObject {
     }
     func startCopy(_ record: Record) {
         var copy = record.request
+        copy.lock(nil)
         copy.decisions = [:]
         copy.skipped = []
         copy.facts = ""
@@ -716,6 +742,7 @@ final class Desk: ObservableObject {
             request = context.applying(to: request)
             questions = context.questions ?? (Rules.questions(request) + questions.filter { $0.id.hasPrefix("ai.") })
         } else {
+            request.lock(nil)
             // Old installations did not record answer metadata. Do not attach new choices to an older body.
             clearAnswers()
         }
@@ -728,7 +755,7 @@ final class Desk: ObservableObject {
             var base = last
             if let span = base.range(of: added.text, options: .backwards) { base.removeSubrange(span) }
             adjustmentBase = (base, added.base.applying(to: request))
-        } else if cloudQuestions && !request.decisions.keys.contains(where: { $0.hasPrefix("ai.") }) {
+        } else if restored?.sourceModel != nil || cloudQuestions && !request.decisions.keys.contains(where: { $0.hasPrefix("ai.") }) {
             adjustmentBase = (last, request)
         }
         result?.questions = questions
@@ -736,7 +763,7 @@ final class Desk: ObservableObject {
         result?.interpretation = request.input
         result?.body = last
         result?.explanation = "已恢复所选版本。请对照原话核对选择和操作范围。"
-        result?.model = nil
+        result?.model = restored?.sourceModel
         result?.usage = nil
         notice = ""
         editorSession = UUID()

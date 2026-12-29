@@ -71,7 +71,25 @@ public enum Kind: String, Choice {
 
 public struct Request: Sendable, Equatable, Codable {
     public var kind: Kind = .compose
-    public var input = ""
+    public var input = "" {
+        didSet {
+            if let phrase = lockedPhrase, input.range(of: phrase, options: .literal) == nil { lockedPhrase = nil }
+        }
+    }
+    // Optional for older saved records. Only substrings of this request can be locked.
+    public private(set) var lockedPhrase: String?
+    @discardableResult public mutating func lock(_ selection: String?) -> Bool {
+        guard let selection else { lockedPhrase = nil; return true }
+        let phrase = selection.trim
+        guard kind == .compose, !phrase.isEmpty, phrase.count <= 300,
+            input.range(of: phrase, options: .literal) != nil else { return false }
+        lockedPhrase = phrase
+        return true
+    }
+    public func respectsLock(_ body: String) -> Bool {
+        guard let lockedPhrase else { return true }
+        return body.range(of: lockedPhrase, options: .literal) != nil
+    }
     public var previous = ""
     public var correction = ""
     public var facts = ""
@@ -95,6 +113,9 @@ public struct Request: Sendable, Equatable, Codable {
     }
     public var issue: String? {
         if !valid { return kind == .compose ? "先写下想做的事。" : "请补齐原需求、上次结果和希望修正的地方。" }
+        if let phrase = lockedPhrase, kind != .compose || phrase.trim.isEmpty || phrase.count > 300 || !respectsLock(input) {
+            return "锁定的原句与当前需求不一致，请解除锁定后重选。"
+        }
         if content.count > 16000 { return "这段材料较长。请先截取与本轮有关的 16,000 字以内内容。" }
         return nil
     }
@@ -164,7 +185,10 @@ public struct DraftContext: Codable, Equatable {
     public let output: Output, depth: Depth, voice: Voice, target: Target, language: OutputLanguage
     public let decisions: [String: String], skipped: Set<String>
     public var questions: [Question]?
+    public var sourceModel: String?
+    public let lockedPhrase: String?
     public init(_ r: Request) {
+        lockedPhrase = r.lockedPhrase
         output = r.output
         depth = r.depth
         voice = r.voice
@@ -175,6 +199,7 @@ public struct DraftContext: Codable, Equatable {
     }
     public func applying(to r: Request) -> Request {
         var next = r
+        next.lock(lockedPhrase)
         next.output = output
         next.depth = depth
         next.voice = voice
@@ -186,6 +211,8 @@ public struct DraftContext: Codable, Equatable {
     }
     public var sensitive: Bool {
         var fields = Array(decisions.keys) + Array(decisions.values) + Array(skipped)
+        if let lockedPhrase { fields.append(lockedPhrase) }
+        if let sourceModel { fields.append(sourceModel) }
         if let questions {
             fields += questions.flatMap { [$0.id, $0.text, $0.prerequisite ?? "", $0.reason] + $0.options }
         }
@@ -235,10 +262,10 @@ public struct Record: Identifiable, Codable, Equatable {
         // Only the current input may have a provisional sidebar entry while typing.
         // Library.save and load still reject incomplete fields in that entry.
         if Privacy.assess(request.content) != .normal { return true }
-        var texts = [request.previous, request.correction]
+        var texts = [request.previous, request.correction, request.lockedPhrase ?? ""]
         if let supplement { texts.append(supplement.text) }
         if let old = generatedFor {
-            texts += [old.content, old.previous, old.correction] + Array(old.skipped) + Array(old.decisions.keys)
+            texts += [old.content, old.previous, old.correction, old.lockedPhrase ?? ""] + Array(old.skipped) + Array(old.decisions.keys)
         }
         texts += Array(request.skipped) + Array(request.decisions.keys)
         if let a = result {

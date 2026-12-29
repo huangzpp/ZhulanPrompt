@@ -8,7 +8,7 @@ pbs=/System/Library/CoreServices/pbs
 reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 [[ -x "$reg" && -x "$pbs" ]] || { echo "BLOCKED macOS Services tools unavailable";exit 2; }
 swift build -j 3 >/dev/null
-bin=$(swift build --show-bin-path)
+source scripts/core-link.sh
 service="MingyiProbe$(uuidgen | tr -d '-')"
 work=$(mktemp -d /private/tmp/mingyi-native-XXXXXXXX)
 app="$work/$service.app"
@@ -33,9 +33,9 @@ pl["NSServices"][0].update(NSMenuItem={"default":n},NSPortName=n,NSTimeout="9500
 (root/"Contents"/"Info.plist").write_bytes(plistlib.dumps(pl))
 PY
 swiftc -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 Tests/ServiceTests/Client.swift -o "$work/client"
-swiftc -j 2 -swift-version 5 -D DEBUG -D SERVICE_FIXTURE -parse-as-library -target arm64-apple-macosx14.0 -I "$bin/Modules" \
+swiftc -j 2 -swift-version 5 -D DEBUG -D SERVICE_FIXTURE -parse-as-library -target arm64-apple-macosx14.0 -I "$coreModules" \
   Sources/Mingyi/{App,Components,Desk,Interview,Review,Selection,Sheets,Workbench}.swift \
-  Tests/ServiceTests/Provider.swift "$bin"/ClarifyCore.build/*.swift.o -o "$app/Contents/MacOS/$service"
+  Tests/ServiceTests/Provider.swift "${coreObjects[@]}" -o "$app/Contents/MacOS/$service"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$reg" -f "$app"

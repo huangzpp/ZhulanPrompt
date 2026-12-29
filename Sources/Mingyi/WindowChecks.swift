@@ -64,6 +64,11 @@
                 print("Invalid output")
                 exit(3)
             }
+            if CommandLine.arguments.contains("--live-journey") {
+                await liveJourney()
+                print("Live window checks: \(passed) passed, \(errors.count) failed")
+                exit(errors.isEmpty ? 0 : 2)
+            }
             let desk = Desk(store: store)
             let main = host.window(for: desk)
             main.orderBack(nil)
@@ -243,6 +248,50 @@
             await captureSheet("help", HelpView(desk: desk))
             desk.finishLocal()
             await captureSheet("export", ExportView(desk: desk))
+            desk.reset(Request("写一份给同事的通知，80 字以内，周五 15:00 开会。"))
+            desk.local()
+            let before = desk.result?.body ?? ""
+            desk.result?.body = "给同事写一份 100 字以内的通知，说明周五 16:00 开会。"
+            check(desk.missingMeasures == ["80 字", "15:00"], "edited quantity and time are visible")
+            await shot(main, "measure-warning")
+            await captureSheet("changes", RevisionSheet(desk: desk))
+            desk.result?.body = before
+            check(desk.missingMeasures.isEmpty, "restoring values clears warning")
+            desk.reset(Request("测试🙂 按 0.50% 记录，先给界面方案，不改代码。"))
+            await settle()
+            if let editor = desk.sourceEditor {
+                let selected = "按 0.50% 记录"
+                editor.setSelectedRange((editor.string as NSString).range(of: selected))
+                desk.lockSelection()
+                check(desk.request.lockedPhrase == selected, "select Chinese text after emoji and lock")
+                await shot(main, "locked")
+                desk.local()
+                check(desk.usable && desk.result?.body.contains(selected) == true, "local preserves lock")
+                let body = desk.result?.body
+                desk.result?.body = "擅自改成 0.5%"
+                check(!desk.usable, "a manual change cannot copy or replace a broken lock")
+                await shot(main, "locked-edit")
+                desk.result?.body = body ?? ""
+                desk.save()
+                let reopened = Desk(store: store)
+                if let row = reopened.history.first(where: { $0.id == desk.current }) {
+                    reopened.open(row)
+                    check(reopened.request.lockedPhrase == selected && reopened.usable, "lock survives history")
+                } else { check(false, "locked history saved") }
+                desk.phase = .write
+                desk.request.input = "改用另一段原话"
+                check(desk.request.lockedPhrase == nil, "deleted phrase no longer retained")
+            } else { check(false, "source editor connected") }
+            desk.reset(Request("请给我两个界面方案，先别改代码。"))
+            if let key = previewKey(main) {
+                check(main.performKeyEquivalent(with: key) && desk.modal == .cloud && !desk.loading, "preview hotkey never sends")
+                desk.modal = nil
+            } else { check(false, "preview event") }
+            desk.reset(Request("这份说明只在本机处理，不要上传。"))
+            if let key = previewKey(main) {
+                _ = main.performKeyEquivalent(with: key)
+                check(desk.modal == nil && !desk.loading && !desk.error.isEmpty, "private text cannot use preview hotkey")
+            }
             desk.reset(Request("整理后交接"))
             let ask = Question("ai.读者", "谁会阅读？", ["项目组", "其他人"], "受众影响格式")
             desk.publish(Advice("已有精修稿", explanation: "测试", interpretation: "交接", model: "Fixture", questions: [ask]))
@@ -252,6 +301,11 @@
             check(
                 desk.result?.body.contains("已有精修稿") == true && desk.result?.body.contains("项目组") == true,
                 "local follow-up keeps refined result")
+            desk.reset(Request("用两个版本验收"))
+            desk.publish(Advice("已核对的稿子", explanation: "演示", interpretation: "两版", model: "Fixture"))
+            desk.useOriginal()
+            desk.previous()
+            check(desk.result?.model == "Fixture", "version restores its source label")
             desk.reset(Request("为下一步做好准备"))
             let scope = Question("ai.权限", "是否同意部署？", ["立即部署", "先预览"], "需要确认")
             desk.publish(
@@ -271,6 +325,74 @@
             print("Native UI checks: \(passed) passed, \(errors.count) failed")
             exit(errors.isEmpty ? 0 : 2)
         }
+        private func previewKey(_ window: NSWindow) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift, .command], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36)
+        }
+
+        /// Explicit, synthetic, debug-only. No user history, system clipboard, or other app's input.
+        private func liveJourney() async {
+            let d = Desk(store: store)
+            let w = host.window(for: d)
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally(); w.close() }
+            w.orderBack(nil)
+            d.prefs.appearance = .light
+            await settle(450)
+            let input = "这个读书清单的首屏找东西太麻烦了。想简单一点，但书名、作者和阅读进度都得能找到。先给我两个界面方案，别改代码。"
+            guard let editor = w.firstResponder as? NSTextView, editor.isEditable,
+                let key = previewKey(w) else { check(false, "input focus"); return }
+            editor.insertText(input, replacementRange: NSRange(location: 0, length: 0))
+            await shot(w, "01-input")
+            guard d.request == Request(input) else { check(false, "isolated synthetic request"); return }
+            let literal = "书名、作者和阅读进度"
+            editor.setSelectedRange((input as NSString).range(of: literal))
+            d.lockSelection()
+            var expected = Request(input)
+            expected.lock(literal)
+            guard d.request == expected else { check(false, "lock selected range"); return }
+            await shot(w, "01-locked")
+            check(w.performKeyEquivalent(with: key) && d.modal == .cloud && !d.loading, "preview only")
+            await settle(420)
+            guard let sheet = w.attachedSheet else { check(false, "preview sheet presentation"); return }
+            await shot(sheet, "02-preview")
+            let plan = Submission(d.request, questions: d.questions)
+            guard plan.request == expected, plan.preview.contains("逐字保留的原句"), plan.custom.isEmpty, d.questions.isEmpty, plan.message != nil
+                else { check(false, "unexpected transmission fields"); return }
+            d.send(plan)
+            check(d.loading, "started")
+            let start = ProcessInfo.processInfo.systemUptime
+            while d.loading && ProcessInfo.processInfo.systemUptime - start < 110 { await settle(150) }
+            guard let result = d.result, result.model == Codex.model, d.phase == .review, d.usable else {
+                check(false, "no live result " + d.error); return
+            }
+            await shot(w, "03-refined")
+            print("Real response (synthetic input only)", result.body)
+            print("Elapsed", ProcessInfo.processInfo.systemUptime - start)
+            check(result.body.contains(literal), "live locked phrase")
+            check((result.usage?.output ?? 0) > 0, "actual output tokens")
+            check(result.body.hasAny(["两", "2"]) && result.body.hasAny(["书名", "书籍名称"]) && result.body.contains("作者")
+                && result.body.contains("进度") && result.body.contains("代码") && Rules.limitsScope(result.body), "named constraints")
+            check(d.copy(result.body, board: board) && board.string(forType: .string) == result.body, "copy only refined text")
+            d.notice = ""
+            d.modal = .changes
+            await settle(450)
+            if let comparison = w.attachedSheet { await shot(comparison, "04-compare") }
+            else { check(false, "compare sheet") }
+            d.modal = nil
+            await settle(300)
+            d.useOriginal()
+            check(d.result?.body == input && d.previousBodies.last == result.body, "use original while retaining model version")
+            d.previous()
+            check(d.result?.body == result.body && d.usable && d.result?.model == Codex.model, "restore model text and origin")
+            d.endSession()
+            let reload = Desk(store: store)
+            guard let record = reload.history.first else { check(false, "history"); return }
+            reload.open(record)
+            check(reload.result?.body == result.body && reload.request.input == input, "reopen text and source")
+        }
+
         private func confirmationChecks() {
             let d = Desk(store: store)
             let q = Question("ai.读者问题", "谁阅读？", ["策划组", "运营组"], "明确收件人")

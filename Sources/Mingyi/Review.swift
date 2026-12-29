@@ -3,10 +3,10 @@ import SwiftUI
 
 struct ReviewView: View {
     @ObservedObject var desk: Desk
-    @State private var compare = true
-    @State private var more = false
-    @State private var showPrevious = false
-    @State private var distance = 0
+    @ViewState private var compare = true
+    @ViewState private var more = false
+    @ViewState private var showPrevious = false
+    @ViewState private var distance = 0
     var body: some View {
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 13) {
@@ -31,12 +31,40 @@ struct ReviewView: View {
                         TextAction("沿用原话", "text.quote", .plain, small: true) { desk.useOriginal() }
                             .help("保留原文、补充材料和确认记录，当前正文可从版本里找回")
                     }
-                    IconAction("rectangle.split.2x1", "原话对照", active: compare) { compare.toggle() }
+                    if !desk.dirty && (desk.result?.body != desk.request.input || !desk.previousBodies.isEmpty) {
+                        TextAction("看改动", "plusminus", .highlight, small: true) { desk.modal = .changes }
+                            .keyboardShortcut("d", modifiers: [.shift, .command])
+                            .help("对比原话或旧稿，只查看文字增删  ⇧⌘D")
+                    }
+                    if geo.size.width >= 615 {
+                        IconAction("rectangle.split.2x1", "原话对照", active: compare) { compare.toggle() }
+                    }
                     outputMenu.disabled(desk.editedConfirmation)
                         .help(desk.editedConfirmation ? "请先核对手改的确认区" : "从原话和本次决定切换用途")
                 }
                 if let warning = desk.privacyNotice {
                     Label(warning, systemImage: "lock.fill").font(.callout).foregroundStyle(Color.warningInk)
+                }
+                if !desk.dirty, let phrase = desk.request.lockedPhrase, !desk.request.respectsLock(desk.result?.body ?? "") {
+                    HStack {
+                        Label("正文缺少锁定原句，请补回后再使用", systemImage: "lock.trianglebadge.exclamationmark")
+                        Text(phrase).lineLimit(1).textSelection(.enabled).help(phrase)
+                        Spacer()
+                        TextAction("回原文", "pencil", .plain, small: true) { desk.phase = .write }
+                    }.font(.callout).foregroundStyle(Color.warningInk)
+                } else if !desk.missingMeasures.isEmpty {
+                    Button { desk.modal = .changes } label: {
+                        HStack {
+                            Image(systemName: "exclamationmark.triangle")
+                            Text("原话中这些写法没有保留  " + desk.missingMeasures.prefix(4).joined(separator: "、"))
+                                .lineLimit(1)
+                            Spacer()
+                            Text("查看差异 ›").fixedSize()
+                        }
+                        .font(.callout).foregroundStyle(Color.warningInk)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
                 }
                 if desk.dirty {
                     HStack {
@@ -177,6 +205,7 @@ struct ReviewView: View {
     }
     private var originalString: String {
         var parts = [desk.request.input]
+        if let phrase = desk.request.lockedPhrase { parts.append("逐字保留\n" + phrase) }
         if !desk.request.facts.isEmpty { parts.append("补充材料\n" + desk.request.facts) }
         if desk.request.kind == .repair {
             parts.append("上次结果\n" + desk.request.previous)
@@ -215,7 +244,7 @@ struct ReviewView: View {
                 }
             }
             if desk.choicesDiffer(distance) {
-                Text("这一版的选择记录不同。恢复时一并切换，旧版缺少记录时清空选择。请核对操作范围。").font(.callout).foregroundStyle(Color.warningInk)
+                Text("这一版的选择或锁定原句不同。恢复时一并切换，请核对操作范围。").font(.callout).foregroundStyle(Color.warningInk)
             }
             ScrollView {
                 Text(desk.previousBodies.indices.contains(index) ? desk.previousBodies[index] : "")
@@ -270,5 +299,77 @@ struct ReviewView: View {
             Caption(label)
             Text(value).font(.system(size: 13)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// On-demand comparison. An edit is made only back in the actual prompt editor.
+struct RevisionSheet: View {
+    @ObservedObject var desk: Desk
+    @ViewState private var index = -1
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        let source = desk.previousBodies.indices.contains(index) ? desk.previousBodies[index] : desk.request.input
+        let body = desk.result?.body ?? ""
+        let delta = RevisionDiff(source, body)
+        let missing = RevisionDiff.missingMeasures(in: source, comparedWith: body)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text("改动对照").font(.system(size: 21, weight: .semibold)).foregroundStyle(Color.deep)
+                if !desk.previousBodies.isEmpty {
+                    Picker("比较", selection: $index) {
+                        Text("原话").tag(-1)
+                        ForEach(desk.previousBodies.indices.reversed(), id: \.self) { i in
+                            Text("前 \(desk.previousBodies.count - i) 版").tag(i)
+                        }
+                    }.labelsHidden().fixedSize()
+                }
+                Spacer()
+                IconAction("xmark", "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if !missing.isEmpty {
+                let message = "请核对数字和单位  " + missing.joined(separator: "、")
+                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warningInk)
+                    .font(.callout).lineLimit(2).help(message).textSelection(.enabled)
+            }
+            HStack(spacing: 12) {
+                column(index == -1 ? "原话" : "旧稿", delta.before, delta.removed, false, delta.coarse)
+                column("当前正文", delta.after, delta.inserted, true, delta.coarse)
+            }
+            HStack {
+                Text(delta.coarse ? "长文只标出变动范围，范围内可能有相同文字。" :
+                    (delta.removed + delta.inserted == 0 ? "两份文字相同。" : "仅比较文字。补充材料和已选答案也可能出现在新增内容里。"))
+                    .font(.callout).foregroundStyle(Color.dim)
+                Spacer()
+                TextAction("返回编辑", "pencil", .solid) { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22).frame(width: desk.quick ? 574 : 780, height: desk.quick ? 385 : 490).background(Color.wash)
+    }
+    private func column(_ title: String, _ parts: [RevisionDiff.Part], _ count: Int, _ add: Bool, _ coarse: Bool) -> some View {
+        let color = add ? Color.lake : Color.warningInk
+        var marked = AttributedString()
+        for part in parts {
+            var run = AttributedString(part.text)
+            if part.changed {
+                run.foregroundColor = color
+                run.backgroundColor = color.opacity(0.12)
+                if !add { run.strikethroughStyle = .single }
+            }
+            marked.append(run)
+        }
+        let content = marked
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text(coarse ? "变动范围" : (add ? "新增 " : "删去 ") + String(count) + " 字")
+                    .font(.callout).foregroundStyle(color).monospacedDigit()
+            }
+            Divider()
+            ScrollView {
+                Text(content).font(.system(size: 15)).lineSpacing(6).foregroundStyle(Color.deep)
+                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            }.id(index)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(16).card()
     }
 }

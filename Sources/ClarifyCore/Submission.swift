@@ -48,6 +48,7 @@ public struct Submission: Sendable {
     public var preview: String {
         let r = request
         var rows = ["原话\n" + r.input.trim]
+        if let phrase = r.lockedPhrase { rows.append("逐字保留的原句\n" + phrase) }
         if r.kind == .repair { rows += ["上一版\n" + r.previous.trim, "本次纠正\n" + r.correction.trim] }
         if !r.facts.trim.isEmpty { rows.append("补充材料\n" + r.facts.trim) }
         if !r.decisions.isEmpty || !r.skipped.isEmpty {

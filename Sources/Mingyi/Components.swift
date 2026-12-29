@@ -2,6 +2,10 @@ import AppKit
 import ClarifyCore
 import SwiftUI
 
+// SDK 27 offers both a State macro and the original property wrapper.
+// Command Line Tools ships the wrapper but not the SwiftUIMacros plugin.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 extension Color {
     init(_ day: UInt32, _ night: UInt32) {
         self.init(
@@ -69,7 +73,7 @@ struct ClickStyle: ButtonStyle {
     let mode: Mode
     var small = false
     @Environment(\.isEnabled) var enabled
-    @State private var over = false
+    @ViewState private var over = false
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: small ? 12 : 13, weight: mode == .solid ? .semibold : .medium))
             .lineLimit(1)
@@ -125,7 +129,7 @@ struct IconAction: View {
     var title: String
     var active: Bool
     let fire: () -> Void
-    @State private var over = false
+    @ViewState private var over = false
     init(_ icon: String, _ title: String, active: Bool = false, fire: @escaping () -> Void) {
         self.icon = icon
         self.title = title
@@ -225,6 +229,7 @@ private struct NativeWriter: NSViewRepresentable {
     var action: (() -> Void)?
     var escape: (() -> Void)?
     var editable: Bool
+    var connect: ((NSTextView) -> Void)?
     final class Coord: NSObject, NSTextViewDelegate {
         var parent: NativeWriter
         var key: UUID?
@@ -276,6 +281,7 @@ private struct NativeWriter: NSViewRepresentable {
         editor.setAccessibilityLabel(title)
         editor.delegate = context.coordinator
         scroll.documentView = editor
+        connect?(editor)
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -312,6 +318,7 @@ struct Writer: View {
     var action: (() -> Void)? = nil
     var escape: (() -> Void)? = nil
     var editable = true
+    var connect: ((NSTextView) -> Void)? = nil
     var body: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
@@ -320,7 +327,7 @@ struct Writer: View {
             }
             NativeWriter(
                 text: $text, font: font, title: placeholder, focus: focus, action: action, escape: escape,
-                editable: editable)
+                editable: editable, connect: connect)
         }
     }
 }

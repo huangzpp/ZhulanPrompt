@@ -13,6 +13,15 @@ public enum Composer {
         if r.decisions["evidence"] != nil {
             return ("明确比较对象、判断标准和已有证据能支持的范围。若资料不足，标明仍缺的依据。", "把待验证的判断写成假设，避免预设结论。")
         }
+        if TaskFocus.boundedEdit(r.input) || TaskFocus.isContinuation(r.input) {
+            return ("", "保留原话里的指代和限制。")
+        }
+        if TaskFocus.isRoster(r.input) {
+            if r.input.hasAny(["缺交", "未交", "没交", "未提交", "没提交", "没有提交", "补交", "迟交", "未报"]) {
+                return ("按应交名单逐人核对提交记录，区分已补交、仍未交和记录不足。缺少依据时标为待核，不直接算作未交。", "避免把已补交或缺少记录的人算成未交。")
+            }
+            return ("", "保留名单范围和筛选条件。")
+        }
         let clear =
             Integrity.literalTask(r)
             || (s.count < 84
@@ -26,8 +35,8 @@ public enum Composer {
         if s.hasAny(["同比", "去年全年", "上年全年", "去年一整年", "同期"]) && !s.hasAny(["不可比", "口径", "不称", "不能叫"]) {
             return ("先核对两组数据的统计周期和计算口径。周期不一致时，明确写出各自的时间范围，避免误称同比。", "比较期不同，变化幅度和同比的含义也不同。")
         }
-        if s.hasAny(["外盘", "磁盘", "备份", "附件", "文件夹", "资料", "目录", "照片", "文件"])
-            && s.hasAny(["去重", "整理", "清理", "核对", "补缺", "归档", "重复", "备份", "比对"])
+        if !TaskFocus.writingFromMaterial(r.input) && r.input.hasAny(["外盘", "磁盘", "备份", "附件", "文件夹", "资料", "目录", "照片", "文件"])
+            && r.input.hasAny(["去重", "整理", "清理", "核对", "补缺", "归档", "重复", "备份", "比对"])
         {
             if s.hasAny(["只", "不删", "不动", "不改", "仅", "保留", "别动"]) {
                 if s.contains("路径") && s.hasAny(["不动", "不删", "禁止", "别", "不改", "仅"]) {
@@ -44,6 +53,7 @@ public enum Composer {
         }
         switch r.activeScenario {
         case .software:
+            if let focused = TaskFocus.softwareCue(r.input) { return focused }
             if s.hasAny(["慢", "性能", "卡顿", "速度", "耗时", "内存", "延迟", "不流畅", "有点卡"]) {
                 if s.hasAny(["只给方案", "排查方案", "诊断方案", "先给方案", "怎么查", "测量办法", "先讲思路", "先出方案"])
                     || r.decisions["change"] == "先出诊断和建议，暂不改动"
@@ -205,7 +215,10 @@ public enum Composer {
             draft += "\n回报实际核对的文件与验证结果。未运行的检查明确标注，缺少环境时不要假定测试通过。"
         }
         if r.voice == .engineering && r.output == .general && draft != src { draft = "任务与边界\n" + draft }
-        if r.voice == .concise { draft = draft.replacingOccurrences(of: "\n\n", with: "\n") }
+        if r.voice == .concise {
+            let compact = draft.replacingOccurrences(of: "\n\n", with: "\n")
+            if r.respectsLock(compact) { draft = compact }
+        }
         if r.voice == .professional && draft != src { draft += "\n表述严谨，明确区分事实和建议。" }
         if r.target == .qoder && r.output == .transfer { draft += "\n请核对输入、输出位置及执行顺序，逐项回传验收依据。" }
         var notes = unresolved.map { "待定 · " + $0.text }
@@ -223,8 +236,11 @@ public enum Composer {
         {
             draft = src
         }
+        let continuation = r.kind == .compose && r.facts.trim.isEmpty && TaskFocus.isContinuation(src)
+        if continuation { notes.insert("新对话看不到之前的选项。请回到原对话使用，或补上选定内容。", at: 0) }
         let explanation =
-            !unresolved.isEmpty
+            continuation ? "这句话依赖上文，适合在原对话里用。换对话时请补上选定内容。"
+            : !unresolved.isEmpty
             ? "尚未确认的选择单独列出，不作为本次授权。"
             : draft == src
                 ? "原话已经清楚，可以直接使用。"

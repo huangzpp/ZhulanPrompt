@@ -44,10 +44,11 @@ struct ClarifyApp {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
-        if event.keyCode == 36, flags == .command, let desk, desk.phase == .write, desk.modal == nil, !desk.loading,
+        if event.keyCode == 36, let desk, desk.phase == .write, desk.modal == nil, !desk.loading,
+            flags == .command || flags == [.command, .shift],
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {
-            desk.local()
+            if flags.contains(.shift) { desk.preview() } else { desk.local() }
             return true
         }
         return super.performKeyEquivalent(with: event)
