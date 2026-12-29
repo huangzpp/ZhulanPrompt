@@ -266,9 +266,91 @@
                 "exported Services selector")
             serviceChecks()
             revisionChecks()
+            confirmationChecks()
             main.close()
             print("Native UI checks: \(passed) passed, \(errors.count) failed")
             exit(errors.isEmpty ? 0 : 2)
+        }
+        private func confirmationChecks() {
+            let d = Desk(store: store)
+            let q = Question("ai.读者问题", "谁阅读？", ["策划组", "运营组"], "明确收件人")
+            let conflict = Question("ai.混合操作", "谁会阅读报告并调整数据表？", ["负责人", "不调整"], "合成示例")
+            d.reset(Request("只交排查方案，不要修改数据库。"))
+            d.publish(
+                Advice("先交排查方案。", explanation: "验证", interpretation: "排查", model: "Fixture", questions: [conflict]))
+            d.beginAnswers()
+            d.answer(conflict, "负责人")
+            check(
+                d.request.decisions[conflict.id] == nil && !d.error.isEmpty,
+                "a manual reader choice cannot activate a denied action")
+            d.answer(conflict, "不调整")
+            check(d.request.decisions[conflict.id] == "不调整" && d.error.isEmpty, "a refusal is selectable")
+            d.reset(Request("请整理这次交接要点"))
+            d.publish(Advice("请整理交接要点。", explanation: "合成", interpretation: "交接", model: "Fixture", questions: [q]))
+            d.beginAnswers()
+            d.answer(q, "策划组")
+            d.finishLocal()
+            let before = d.result!.body
+            d.result?.body = before + "和制片组"
+            check(d.editedConfirmation, "an appended word is a manual edit of the answer")
+            d.result?.body = before + "\n\n手写后记，保留这一段。"
+            check(!d.editedConfirmation, "a separate later paragraph can be preserved")
+            d.beginAnswers()
+            d.answer(q, "运营组")
+            d.finishLocal()
+            check(
+                d.result?.body.contains("手写后记") == true && d.result?.body.contains("策划组") == false,
+                "preserve text after the original supplement")
+            let manual = d.result!.body.replacingOccurrences(of: "运营组", with: "运营组的指定负责人")
+            d.result?.body = manual
+            d.save()
+            let id = d.current
+            let again = Desk(store: store)
+            guard let entry = again.history.first(where: { $0.id == id }) else {
+                check(false, "changed answer on disk")
+                return
+            }
+            again.open(entry)
+            again.beginAnswers()
+            check(
+                again.phase == .review && !again.error.isEmpty && !again.canUseOriginal,
+                "manual confirmation guarded after relaunch")
+            again.reformat(.stages)
+            check(
+                again.request.output == .general && !again.dirty && again.result?.body == manual,
+                "changing delivery cannot resurrect old choices")
+            again.preview()
+            check(again.modal == nil, "avoid stale confirmation in model preview")
+            again.rebuildChoices()
+            check(
+                again.phase == .ask && again.mayDiscardRevision && again.request.decisions[q.id] == nil,
+                "deliberate rebuild clears the stale answer")
+            again.discardRevision()
+            check(
+                again.result?.body == manual && again.editedConfirmation && again.request.decisions[q.id] == "运营组",
+                "cancellation restores the manual draft")
+            again.rebuildChoices()
+            again.answer(q, "策划组")
+            again.finishLocal()
+            check(
+                again.usable && again.result?.body.contains("策划组") == true
+                    && again.result?.body.contains("运营组") == false && again.previousBodies.last == manual,
+                "rebuild has a single answer and archives the unmodified manual draft")
+            again.previous()
+            check(
+                again.result?.body == manual && again.editedConfirmation,
+                "restoring the manual draft also restores the guard")
+            again.previous()
+            check(
+                !again.editedConfirmation && again.request.decisions[q.id] == "策划组",
+                "return to the rebuilt version without stale answers")
+            let old = Submission(again.request, questions: again.questions)
+            again.result?.body = "当前文字别发出去"
+            again.preview()
+            check(again.modal == nil && again.privateNow, "newly entered privacy instructions prevent a new preview")
+            again.send(old)
+            check(
+                !again.loading && !again.error.isEmpty, "the final send guard rechecks privacy after a stale preview")
         }
         private func revisionChecks() {
             let stale = Desk(store: store)

@@ -83,7 +83,7 @@ final class Desk: ObservableObject {
     }
     @Published var phase: Screen = .write {
         willSet {
-            if phase == .review && newValue == .write && result != nil && !loading && !dirty {
+            if phase != newValue && newValue != .review && phase != .write && result != nil && !loading && !detached {
                 // Finish the outgoing edit before a new input can take ownership of the debounce timer.
                 save()
             }
@@ -185,6 +185,12 @@ final class Desk: ObservableObject {
         let value = Privacy.assess(result?.body ?? "")
         bodyPrivacy = value
         return value
+    }
+    var editingPrivateBody: Bool {
+        guard !detached, let result else { return false }
+        if currentBodyPrivacy != .normal { return true }
+        if partialBody == nil { partialBody = Privacy.unfinishedPrivateField(result.body) }
+        return partialBody == true
     }
     var privacyNotice: String? {
         if currentBodyPrivacy == .credential { return "成稿疑似含凭据。请先移除，当前修改不会保存。" }
@@ -299,7 +305,6 @@ final class Desk: ObservableObject {
             return
         }
         var rec = focusedRecord
-        if rec.sensitive { return }
         let holdPartial = Privacy.unfinishedPrivateField(request.content)
         if holdPartial && !typing {
             withdrawProvisional()
@@ -497,6 +502,12 @@ final class Desk: ObservableObject {
             if !questions.isEmpty || !request.decisions.isEmpty || !request.skipped.isEmpty { clearAnswers() }
         }
     }
+    private func requireChoiceReview() -> Bool {
+        guard editedConfirmation && phase != .ask else { return false }
+        phase = .review
+        error = "确认区已手改，不能安全合并新旧答案。可保留手稿，或从原话重新确认。"
+        return true
+    }
     func local() {
         error = ""
         guard !loading else { return }
@@ -505,6 +516,7 @@ final class Desk: ObservableObject {
             error = privacy == .credential ? privacy.message : (request.issue ?? "请补齐内容。")
             return
         }
+        guard !requireChoiceReview() else { return }
         if phase != .ask {
             let next = Rules.questions(request)
             let confirmed = questions.filter { old in
@@ -524,11 +536,12 @@ final class Desk: ObservableObject {
     }
     func finishLocal() {
         changedInput()
+        guard !requireChoiceReview() else { return }
         guard request.issue == nil, privacy != .credential else {
             error = request.issue ?? privacy.message
             return
         }
-        if let prior = adjustmentBase, cloudQuestions {
+        if let prior = adjustmentBase, cloudQuestions, !editedConfirmation {
             var comparable = request
             comparable.decisions = prior.request.decisions
             comparable.skipped = prior.request.skipped
@@ -594,7 +607,30 @@ final class Desk: ObservableObject {
         questions = result?.questions ?? []
         save()
     }
+    var editedConfirmation: Bool {
+        guard let result, let section = previousSupplement, !detached else { return false }
+        guard !section.isEmpty, let span = result.body.range(of: section),
+            result.body.range(of: section, range: span.upperBound..<result.body.endIndex) == nil,
+            result.body.components(separatedBy: "以下补充以本次确认为准").count == 2
+        else { return true }
+        // Appending text on the same line edits the last answer. Keep a later
+        // handwritten paragraph, but never carry over such a changed answer.
+        let rest = result.body[span.upperBound...]
+        return !rest.isEmpty && rest.first?.isNewline != true
+    }
+    func rebuildChoices() {
+        guard editedConfirmation && !dirty else { return }
+        // Keep the old supplement with its body until the user produces a new version.
+        error = ""
+        for q in questions where q.id.hasPrefix("ai.") {
+            request.decisions[q.id] = nil
+            request.skipped.remove(q.id)
+        }
+        isEditingAnswers = true
+        phase = .ask
+    }
     func beginAnswers() {
+        guard !requireChoiceReview() else { return }
         if let result, !dirty {
             if result.model != nil {
                 adjustmentBase = (result.body, request)
@@ -604,7 +640,7 @@ final class Desk: ObservableObject {
                     var base = result.body
                     base.removeSubrange(span)
                     adjustmentBase = (base, prior.request)
-                } else if result.body != prior.body {
+                } else {
                     error = "手动修改过确认区。请先核对旧选择，避免在新稿里保留相反要求。"
                     return
                 }
@@ -614,7 +650,7 @@ final class Desk: ObservableObject {
         phase = .ask
     }
     func answer(_ q: Question, _ text: String?) {
-        if q.id.hasPrefix("ai."), let text, Integrity.reversesRestriction(request, body: text) {
+        if q.id.hasPrefix("ai."), let text, Integrity.conflictingChoice(q, text: text, in: request) {
             error = "这项选择和本轮限制冲突。请先修改原话或换一个选项。"
             return
         }
@@ -636,7 +672,8 @@ final class Desk: ObservableObject {
         if outstanding.isEmpty { finishLocal() }
     }
     var canUseOriginal: Bool {
-        guard request.kind == .compose, request.output == .general, !dirty, !loading, privacy != .credential,
+        guard request.kind == .compose, request.output == .general, !dirty, !editedConfirmation, !loading,
+            privacy != .credential,
             let result
         else { return false }
         guard result.body != request.input || !request.facts.isEmpty || !request.decisions.isEmpty else {
@@ -651,7 +688,7 @@ final class Desk: ObservableObject {
         editorSession = UUID()
     }
     func reformat(_ output: Output) {
-        guard request.output != output else { return }
+        guard request.output != output, !requireChoiceReview() else { return }
         request.output = output
         finishLocal()
         toast("已按原话和选择生成本机版，可查看上一版")
@@ -708,6 +745,11 @@ final class Desk: ObservableObject {
     func preview() {
         error = ""
         changedInput()
+        guard !requireChoiceReview() else { return }
+        if editingPrivateBody {
+            error = "当前正文可能敏感，已暂停精修。请先移除敏感内容。"
+            return
+        }
         if let issue = request.issue {
             error = issue
             return
@@ -726,11 +768,12 @@ final class Desk: ObservableObject {
         guard !loading else { return }
         modal = nil
         error = ""
+        guard !requireChoiceReview() else { return }
         guard selected.matches(request, questions: questions) else {
             error = "需求或选择已变化。请重新核对后再发送。"
             return
         }
-        guard privacy == .normal && !incompletePrivateInput else {
+        guard privacy == .normal && !incompletePrivateInput && !editingPrivateBody else {
             error = ModelProblem.privacy.localizedDescription
             return
         }

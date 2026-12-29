@@ -32,7 +32,8 @@ struct ReviewView: View {
                             .help("保留原文、补充材料和确认记录，当前正文可从版本里找回")
                     }
                     IconAction("rectangle.split.2x1", "原话对照", active: compare) { compare.toggle() }
-                    outputMenu
+                    outputMenu.disabled(desk.editedConfirmation)
+                        .help(desk.editedConfirmation ? "请先核对手改的确认区" : "从原话和本次决定切换用途")
                 }
                 if let warning = desk.privacyNotice {
                     Label(warning, systemImage: "lock.fill").font(.callout).foregroundStyle(Color.warningInk)
@@ -96,7 +97,13 @@ struct ReviewView: View {
                 }
                 if !desk.questions.isEmpty || desk.suggestStages {
                     HStack(spacing: 8) {
-                        if !desk.questions.isEmpty {
+                        if desk.editedConfirmation && !desk.dirty {
+                            TextAction("从原话重新确认", "arrow.triangle.2.circlepath", .highlight, small: true) {
+                                desk.rebuildChoices()
+                            }
+                            .help("本轮重新选择，生成时将手稿保留到版本列表")
+                            Text("确认区已手改").font(.caption).foregroundStyle(Color.warningInk)
+                        } else if !desk.questions.isEmpty {
                             TextAction(
                                 desk.outstanding.isEmpty ? "回改答案" : "还有 \(desk.outstanding.count) 项待确认",
                                 "bubble.left.and.bubble.right", .highlight, small: true
@@ -104,7 +111,7 @@ struct ReviewView: View {
                                 desk.beginAnswers()
                             }
                         }
-                        if desk.suggestStages {
+                        if desk.suggestStages && !desk.editedConfirmation {
                             TextAction("试试分阶段", "list.number", .plain, small: true) { desk.reformat(.stages) }
                         }
                         Spacer()
@@ -113,8 +120,11 @@ struct ReviewView: View {
                 HStack(spacing: 9) {
                     if desk.result?.model == nil || desk.dirty {
                         TextAction("Codex 精修", "sparkles", .quiet, small: desk.quick) { desk.preview() }
-                            .disabled(!desk.canSubmit || desk.privacy != .normal || desk.incompletePrivateInput)
-                            .help("根据原话和已确认选项重新生成，先预览发送内容")
+                            .disabled(
+                                !desk.canSubmit || desk.privacy != .normal || desk.incompletePrivateInput
+                                    || desk.editedConfirmation || desk.editingPrivateBody
+                            )
+                            .help(desk.editedConfirmation ? "请先核对手改的确认区" : "根据原话和已确认选项重新生成，先预览发送内容")
                     } else if !desk.quick {
                         TextAction("改需求", "pencil", .plain) { desk.phase = .write }
                     }
@@ -174,7 +184,8 @@ struct ReviewView: View {
         }
         if !desk.request.decisions.isEmpty {
             parts.append(
-                "已确认\n" + desk.request.decisions.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n"))
+                (desk.editedConfirmation ? "手改前的选择\n" : "已确认\n")
+                    + desk.request.decisions.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n"))
         }
         return parts.joined(separator: "\n\n")
     }

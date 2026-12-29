@@ -92,7 +92,9 @@ public final class Library {
                     throw LibraryIssue.unreadable
                 }
                 let rec = try JSONDecoder().decode(Record.self, from: Data(contentsOf: item))
-                guard rec.id == id, !rec.sensitive else { throw LibraryIssue.protected }
+                guard rec.id == id, !rec.sensitive, !Privacy.unfinishedPrivateField(rec.request.content) else {
+                    throw LibraryIssue.protected
+                }
                 all.append(rec)
             } catch { ignored += 1 }
         }

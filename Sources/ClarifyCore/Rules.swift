@@ -187,33 +187,32 @@ public enum Rules {
     /// Bulk acceptance can never turn a model-suggested operation into authorization.
     /// For permission choices, ask the person to answer explicitly or leave it open.
     public static func recommendation(_ q: Question) -> String? {
-        let items = ([q.text] + q.options).joined(separator: " ")
-        if q.id.hasPrefix("ai.") {
-            // A model can phrase an action as an editorial question. Only exact, ordinary
-            // writing choices are eligible. Unknown answers can always be selected by hand.
-            let accepted: Set<String> = [
-                "组内", "项目组", "项目成员", "团队", "内部同事", "同事", "组员", "同学", "负责人", "内部读者", "技术读者", "普通读者", "非专业读者", "自己",
-                "自己看",
-                "简明", "简洁", "正式", "轻松", "自然", "专业", "中性", "客观", "口语化", "书面语", "简短", "精简", "详细", "一句话", "一段话", "分点",
-                "短句", "短段落", "列表", "表格", "中文", "英文", "中英对照",
-            ]
-            guard let initial = q.options.first, accepted.contains(initial.trim),
-                q.text.matches(
-                    #"读者|受众|谁(?:会|来|在|将|要|负责)?(?:看|读|阅读)|面向谁|给谁看|语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|audience|tone|length|writing style"#
-                ),
-                !items.matches(
-                    #"数据库|改库|改动|修改|更改|更换|处理原|执行|清理|清除|删|发给|发往|发出|通知|付款|开通|写入|迁移|上传|上架|替换|接管|安装|上线|同步|共享|转账|同意|许可|允许|授权|(?:撤销|取消)限制|免确认|代为|联系|开权限|外传|动手|运行|登录|批准|\b(?:run|change|modify|publish|share|upload|proceed|install|start|approve|grant)\b"#
-                )
-            else { return nil }
-        }
-        if q.id.hasPrefix("ai.")
-            && items.matches(
-                #"允许|授权|能否.{0,6}(改|发|删|做|写)|操作权限|删除|清空|更改|改动|覆盖|发布|上线|上传|外发|代发|通知所有|付款|付费|购买|预算|下单|跨机|远程|发送|写入|移动|修改原|执行|部署|登录|同步|授权码|交付客户|\b(delete|send|edit|write|pay|authorization|approve|replace|deploy)\b"#
-            )
+        guard let initial = q.options.first else { return nil }
+        guard q.id.hasPrefix("ai.") else { return initial }
+        // Both sides need to be known. A permission can be hidden in the action
+        // surrounding a perfectly ordinary answer like "the team lead".
+        let readers: Set<String> = [
+            "组内", "项目组", "项目成员", "团队", "内部同事", "同事", "组员", "同学", "负责人", "内部读者", "技术读者", "普通读者", "非专业读者", "自己", "自己看",
+            "其他人", "甲组", "乙组", "丙组", "A组", "B组",
+        ]
+        let styles: Set<String> = [
+            "简明", "简洁", "正式", "轻松", "自然", "专业", "中性", "客观", "口语化", "书面语", "简短", "精简", "详细", "一句话", "一段话", "分点", "短句",
+            "短段落", "列表", "表格", "中文", "英文", "中英对照",
+        ]
+        let stem = q.text.trim.replacingOccurrences(of: #"[\s？?。]+$"#, with: "", options: .regularExpression)
+        let document = #"(?:这(?:篇|段|份|封|条)|该|本)?(?:诊断报告|报告|总结|说明|周报|月报|通知|文章|文案|信件|邮件|短文|内容|信息|文字|稿件)?"#
+        let audience =
+            #"^(?:谁(?:来|将|会|在|负责|要)?(?:看|读|阅读)"# + document + "|" + document
+            + #"(?:给谁看|写给谁|面向谁|由谁阅读|谁来读|(?:的)?(?:主要)?(?:读者|受众)(?:是|有)?谁))$"#
+        if stem.matches(audience), q.options.allSatisfy({ readers.contains($0.trim) }) { return initial }
+        if stem.matches(
+            #"^(?:(?:用|采用|选择|使用|想要|需要|希望|希望用|偏好)?(?:什么|哪种|怎样的|哪一种)?(?:语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|格式)|(?:语气|文风|篇幅|语言|格式)(?:怎么选|如何选择|有什么要求))$"#
+        ),
+            q.options.allSatisfy({ styles.contains($0.trim) })
         {
-            return nil
+            return initial
         }
-        return q.options.first
+        return nil
     }
     public static func pending(_ r: Request, in all: [Question]) -> [Question] {
         all.filter { q in
