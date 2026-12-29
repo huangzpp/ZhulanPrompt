@@ -192,7 +192,8 @@ public enum Rules {
             // Model choices are untrusted. Batch-select only conventional editorial decisions.
             guard
                 q.text.matches(
-                    #"读者|受众|谁(?:看|读|阅读)|面向谁|给谁看|语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|audience|tone|length|writing style"#),
+                    #"读者|受众|谁(?:会|来|在|将|要|负责)?(?:看|读|阅读)|面向谁|给谁看|语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|audience|tone|length|writing style"#
+                ),
                 !items.matches(
                     #"数据库|改库|改动|修改|更改|更换|处理原|执行|清理|清除|删|发给|发往|发出|通知|付款|开通|写入|迁移|上传|上架|替换|接管|安装|上线|同步|共享|转账|同意|许可|允许|授权|(?:撤销|取消)限制|免确认|代为|联系|开权限|外传|动手|运行|登录|批准|\b(?:run|change|modify|publish|share|upload|proceed|install|start|approve|grant)\b"#
                 )

@@ -200,6 +200,18 @@ func runChecks() throws {
     verify(
         directBody.contains("只交排查建议") && directBody.contains("分段定位") && !directBody.contains("暂时不确定，"),
         "standalone local instruction without incomplete fragments")
+    let narrow = Request("只给两个标题，不需要说明，也不要加段落。")
+    verify(
+        Integrity.literalTask(narrow) && Composer.compose(narrow).body == narrow.input, "closed output stays closed")
+    verify(!Integrity.literalTask(Request("我只要一个能交接的项目。")), "bare quantity does not mean a complete task")
+    verify(!Evidence.unsupportedEventCount("请查明第二次请求的来源。", for: Request("核对日志")), "ordinal is not an observed count")
+    verify(
+        !Evidence.unsupportedEventCount("第一次付款的状态未知。", for: Request("给出核对方案")),
+        "ordinal does not assert the number of payments")
+    var repeated = Request("说明下周任务")
+    repeated.facts = "样例账本已经备好，仍然缺少纸张。"
+    let included = "请核对下周用料。" + repeated.facts + "只列出缺口。"
+    verify(Evidence.join(included, to: repeated) == included, "avoid duplicate original paragraph")
     let eventOriginal = "写给值班同事的简短排查建议，不讨论修改。"
     var event = Request(eventOriginal)
     event.facts = "  只按了一次确定，记录里有两次请求。故障出现次数未知。\n备注：A\tB\n"

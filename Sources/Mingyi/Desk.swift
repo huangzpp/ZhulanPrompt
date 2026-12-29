@@ -599,7 +599,7 @@ final class Desk: ObservableObject {
             answer(q, value)
         }
         isEditingAnswers = false
-        if manual { toast("操作范围由你单独选择，也可以跳过") }
+        if manual { toast("有些选项需要你单独选择，也可以跳过") }
         if outstanding.isEmpty { finishLocal() }
     }
     func reformat(_ output: Output) {
