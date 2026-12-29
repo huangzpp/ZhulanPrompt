@@ -74,6 +74,9 @@ struct Interview: View {
             Divider()
             HStack(spacing: 9) {
                 if desk.quick { IconAction("chevron.backward", "返回原文") { desk.phase = .write } }
+                if desk.mayDiscardRevision {
+                    IconAction("arrow.uturn.left.circle", "撤销本次回改并返回已保存的正文") { desk.discardRevision() }
+                }
                 if !desk.answerSet.isEmpty {
                     TextAction(
                         desk.isEditingAnswers ? "完成回改" : "回改",

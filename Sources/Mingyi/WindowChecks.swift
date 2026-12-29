@@ -229,9 +229,96 @@
                 host.responds(to: NSSelectorFromString("clarifySelection:userData:error:")),
                 "exported Services selector")
             serviceChecks()
+            revisionChecks()
             main.close()
             print("Native UI checks: \(passed) passed, \(errors.count) failed")
             exit(errors.isEmpty ? 0 : 2)
+        }
+        private func revisionChecks() {
+            let d = Desk(store: store)
+            let question = Question("ai.面向谁", "面向谁", ["甲组", "乙组"], "决定用语")
+            d.reset(Request("请整理本周变更记录"))
+            d.publish(
+                Advice("稿件主体", explanation: "模拟", interpretation: "改稿", model: "Fixture", questions: [question]))
+            d.beginAnswers()
+            d.answer(question, "甲组")
+            d.finishLocal()
+            d.result?.body = "我补充的写法\n" + (d.result?.body ?? "")
+            let id = d.current
+            d.save()
+            let after = Desk(store: store)
+            guard let saved = after.history.first(where: { $0.id == id }) else {
+                check(false, "revision saved")
+                return
+            }
+            after.open(saved)
+            after.beginAnswers()
+            after.answer(question, "乙组")
+            after.save()
+            let middle = Desk(store: store)
+            guard let interrupted = middle.history.first(where: { $0.id == id }) else {
+                check(false, "revision recovered")
+                return
+            }
+            middle.open(interrupted)
+            check(
+                middle.mayDiscardRevision && !middle.usable && interrupted.generatedFor != nil,
+                "copy and discard state after restart")
+            middle.discardRevision()
+            check(
+                middle.request.decisions[question.id] == "甲组" && middle.usable
+                    && middle.result?.body.contains("我补充的写法") == true,
+                "cancel pending revision including custom edits")
+            middle.beginAnswers()
+            middle.answer(question, "乙组")
+            middle.finishLocal()
+            let body = middle.result?.body ?? ""
+            check(
+                body.contains("我补充的写法") && body.contains("乙组") && !body.contains("甲组") && body.contains("稿件主体"),
+                "restart preserves handwritten parts and only replaces generated choices")
+            check(middle.previousChoicesDiffer, "history detects version with a different answer")
+            let last = Desk(store: store)
+            guard let archived = last.history.first(where: { $0.id == id }) else {
+                check(false, "version reopened")
+                return
+            }
+            last.open(archived)
+            last.previous()
+            check(
+                last.request.decisions[question.id] == "甲组" && last.result?.body.contains("甲组") == true
+                    && last.usable, "restore version and choices atomically")
+            last.startCopy(archived)
+            check(
+                last.request.decisions.isEmpty && last.request.facts.isEmpty && last.request.skipped.isEmpty
+                    && last.current != id, "no answers even when cloning the exact same input")
+            last.open(archived)
+            last.phase = .write
+            last.request.input = "只回复春天"
+            last.local()
+            check(
+                last.result?.body == "只回复春天" && last.request.decisions.isEmpty && last.previousBodies.isEmpty,
+                "submit before view notification still isolates the task")
+            let provisional = Desk(store: store)
+            provisional.request.input = "未提交的记录"
+            provisional.save(typing: true)
+            let pending = provisional.current
+            check(
+                !Desk(store: store).history.contains { $0.id == pending }, "keystrokes never save a new draft to disk"
+            )
+            provisional.endSession()
+            check(Desk(store: store).history.contains { $0.id == pending }, "closing flushes a regular draft")
+            let edited = Desk(store: store)
+            if let draft = edited.history.first(where: { $0.id == pending }) {
+                edited.open(draft)
+                edited.request.input = "临时文字"
+                edited.save(typing: true)
+                edited.togglePrivate()
+                check(
+                    edited.history.contains { $0.id == pending && $0.request.input == "未提交的记录" },
+                    "switching privacy restores the previously committed draft")
+            } else {
+                check(false, "editing regular draft")
+            }
         }
         private func serviceChecks() {
             let board = NSPasteboard.withUniqueName()

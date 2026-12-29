@@ -95,6 +95,13 @@ final class Desk: ObservableObject {
     let quick: Bool
     let store: Library
     private var originalRequest: Request?
+    private var decisionSource: Request?
+    private var previousSettings = [DraftContext?]()
+    var mayDiscardRevision: Bool { dirty && !detached && originalRequest != nil }
+    var previousChoicesDiffer: Bool {
+        guard let context = previousSettings.last ?? nil else { return !previousBodies.isEmpty }
+        return context.decisions != request.decisions || context.skipped != request.skipped
+    }
     private var previousSupplement: String?
     private var detached = false
     private var provisional: (id: UUID, prior: Record?)?
@@ -121,7 +128,7 @@ final class Desk: ObservableObject {
     }
     var privacy: Privacy { Privacy.assess(request.content) }
     var privateNow: Bool { incognito || quick || !prefs.saveHistory || focusedRecord.sensitive }
-    var dirty: Bool { result != nil && originalRequest != request }
+    var dirty: Bool { result != nil && (detached || originalRequest != request) }
     var cloudQuestions: Bool { questions.contains { $0.id.hasPrefix("ai.") } }
     var suggestStages: Bool {
         request.kind == .compose && request.output == .general
@@ -153,6 +160,10 @@ final class Desk: ObservableObject {
         rec.id = current
         rec.starred = star
         rec.drafts = previousBodies
+        if !previousSettings.isEmpty { rec.draftContexts = previousSettings }
+        if let previousSupplement, let adjustmentBase, !detached {
+            rec.supplement = Supplement(base: adjustmentBase.request, text: previousSupplement)
+        }
         return rec
     }
     func reload() {
@@ -296,6 +307,8 @@ final class Desk: ObservableObject {
         previousBodies = []
         originalRequest = next
         request = next ?? prefs.blank()
+        decisionSource = next
+        previousSettings = []
         star = false
         questions = []
         error = ""
@@ -335,7 +348,7 @@ final class Desk: ObservableObject {
     }
     func open(_ rec: Record) {
         guard rec.id != current else {
-            phase = result == nil ? .write : .review
+            if !mayDiscardRevision { phase = result == nil ? .write : .review }
             return
         }
         reset(rec.request)
@@ -345,7 +358,21 @@ final class Desk: ObservableObject {
         originalRequest = rec.generatedFor ?? rec.request
         previousBodies = rec.drafts
         incognito = !prefs.saveHistory || quick
-        if let result, result.model != nil { adjustmentBase = (result.body, rec.request) }
+        if let settings = rec.draftContexts, settings.count == previousBodies.count {
+            previousSettings = settings
+        } else {
+            previousSettings = Array(repeating: nil, count: previousBodies.count)
+        }
+        if let result, let source = originalRequest {
+            if result.model != nil {
+                adjustmentBase = (result.body, source)
+            } else if let added = rec.supplement {
+                previousSupplement = added.text
+                var base = result.body
+                if let span = base.range(of: added.text, options: .backwards) { base.removeSubrange(span) }
+                adjustmentBase = (base, added.base.applying(to: source))
+            }
+        }
         questions = rec.result?.questions.isEmpty == false ? rec.result!.questions : Rules.questions(request)
         phase = rec.generatedFor != nil && !questions.isEmpty ? .ask : rec.result == nil ? .write : .review
         isEditingAnswers = phase == .ask
@@ -366,17 +393,20 @@ final class Desk: ObservableObject {
         isEditingAnswers = false
     }
     func changedInput() {
-        guard let saved = originalRequest else { return }
+        guard let saved = decisionSource ?? originalRequest else { return }
         if request.input != saved.input || request.facts != saved.facts || request.scenario != saved.scenario
             || request.kind != saved.kind || request.previous != saved.previous
             || request.correction != saved.correction
         {
+            decisionSource = request
             if !detached && result != nil {
                 if !quick {
                     current = UUID()
                     star = false
                 }
                 previousBodies = []
+                previousSettings = []
+                previousSupplement = nil
                 detached = true
             }
             adjustmentBase = nil
@@ -386,6 +416,7 @@ final class Desk: ObservableObject {
     func local() {
         error = ""
         guard !loading else { return }
+        changedInput()
         guard request.issue == nil, privacy != .credential else {
             error = privacy == .credential ? privacy.message : (request.issue ?? "请补齐内容。")
             return
@@ -401,12 +432,14 @@ final class Desk: ObservableObject {
         }
         if !outstanding.isEmpty {
             phase = .ask
+            decisionSource = request
             if result == nil { originalRequest = request }
             return
         }
         finishLocal()
     }
     func finishLocal() {
+        changedInput()
         guard request.issue == nil, privacy != .credential else {
             error = request.issue ?? privacy.message
             return
@@ -435,21 +468,28 @@ final class Desk: ObservableObject {
                 }
                 if request.decisions == prior.request.decisions, var unchanged = result {
                     unchanged.body = prior.body
+                    previousSupplement = nil
                     publish(unchanged)
                     return
                 }
             }
         }
         adjustmentBase = nil
+        previousSupplement = nil
         publish(Composer.compose(request, questions: questions))
     }
     func publish(_ advice: Advice) {
         if !detached, let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
             previousBodies = Array((previousBodies + [previous]).suffix(12))
+            previousSettings = Array((previousSettings + [originalRequest.map(DraftContext.init)]).suffix(12))
         }
         originalRequest = request
+        decisionSource = request
         detached = false
-        if advice.model != nil { adjustmentBase = (advice.body, request) }
+        if advice.model != nil {
+            adjustmentBase = (advice.body, request)
+            previousSupplement = nil
+        }
         result = advice
         phase = .review
         error = ""
@@ -459,6 +499,15 @@ final class Desk: ObservableObject {
             questions += advice.questions.filter { q in !questions.contains { $0.id == q.id } }
         }
         result?.questions = questions
+        save()
+    }
+    func discardRevision() {
+        guard mayDiscardRevision, let originalRequest else { return }
+        request = originalRequest
+        decisionSource = request
+        phase = .review
+        isEditingAnswers = false
+        questions = result?.questions ?? []
         save()
     }
     func beginAnswers() {
@@ -504,8 +553,22 @@ final class Desk: ObservableObject {
         toast("已按原话和选择生成本机版，可查看上一版")
     }
     func previous() {
+        guard !dirty, !loading else { return }
         if let last = previousBodies.popLast() {
+            if let context = previousSettings.popLast() ?? nil {
+                request = context.applying(to: request)
+                questions = Rules.questions(request) + questions.filter { $0.id.hasPrefix("ai.") }
+            } else {
+                // Old installations did not record answer metadata. Do not attach new choices to an older body.
+                clearAnswers()
+            }
+            decisionSource = request
+            originalRequest = request
             adjustmentBase = nil
+            previousSupplement = nil
+            result?.questions = questions
+            result?.notes = []
+            result?.interpretation = request.input
             result?.body = last
             result?.explanation = "已恢复上一版正文。请对照当前原话核对。"
             result?.model = nil
@@ -515,6 +578,7 @@ final class Desk: ObservableObject {
     }
     func preview() {
         error = ""
+        changedInput()
         if let issue = request.issue {
             error = issue
             return

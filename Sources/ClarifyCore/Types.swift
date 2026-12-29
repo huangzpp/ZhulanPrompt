@@ -154,6 +154,43 @@ public struct Advice: Sendable, Codable, Equatable {
         self.questions = questions
     }
 }
+/// A version never carries a different source document. Store only settings and the
+/// choices that accompanied the body, so a restore never mixes old and new decisions.
+public struct DraftContext: Codable, Equatable {
+    public let output: Output, depth: Depth, voice: Voice, target: Target, language: OutputLanguage
+    public let decisions: [String: String], skipped: Set<String>
+    public init(_ r: Request) {
+        output = r.output
+        depth = r.depth
+        voice = r.voice
+        target = r.target
+        language = r.language
+        decisions = r.decisions
+        skipped = r.skipped
+    }
+    public func applying(to r: Request) -> Request {
+        var next = r
+        next.output = output
+        next.depth = depth
+        next.voice = voice
+        next.target = target
+        next.language = language
+        next.decisions = decisions
+        next.skipped = skipped
+        return next
+    }
+    public var sensitive: Bool {
+        (Array(decisions.keys) + Array(decisions.values) + Array(skipped)).contains { Privacy.assess($0) != .normal }
+    }
+}
+public struct Supplement: Codable, Equatable {
+    public let base: DraftContext
+    public let text: String
+    public init(base: Request, text: String) {
+        self.base = DraftContext(base)
+        self.text = text
+    }
+}
 public struct Record: Identifiable, Codable, Equatable {
     public var id = UUID()
     public var modified = Date()
@@ -161,6 +198,8 @@ public struct Record: Identifiable, Codable, Equatable {
     public var result: Advice?
     /// The last finished draft may belong to earlier choices during a pending revision.
     public var generatedFor: Request?
+    public var draftContexts: [DraftContext?]?
+    public var supplement: Supplement?
     public var starred = false
     public var drafts: [String] = []
     public init(_ r: Request, _ a: Advice? = nil) {
@@ -168,7 +207,11 @@ public struct Record: Identifiable, Codable, Equatable {
         result = a
     }
     public var sensitive: Bool {
+        if draftContexts?.contains(where: { $0?.sensitive == true }) == true || supplement?.base.sensitive == true {
+            return true
+        }
         var texts = [request.content, request.previous, request.correction] + drafts
+        if let supplement { texts.append(supplement.text) }
         if let old = generatedFor {
             texts += [old.content, old.previous, old.correction] + Array(old.skipped) + Array(old.decisions.keys)
         }

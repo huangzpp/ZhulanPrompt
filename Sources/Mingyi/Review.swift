@@ -19,7 +19,7 @@ struct ReviewView: View {
                             .padding(.horizontal, 8).padding(.vertical, 4).background(Color.mist, in: Capsule())
                     }
                     Spacer()
-                    if !desk.previousBodies.isEmpty {
+                    if !desk.previousBodies.isEmpty && !desk.dirty {
                         IconAction("clock.arrow.circlepath", "查看上一版") { showPrevious = true }
                             .popover(isPresented: $showPrevious) { previousVersion }
                     }
@@ -30,6 +30,9 @@ struct ReviewView: View {
                     HStack {
                         Text("原话或选择已变化，这里仍是上次的结果。").font(.callout).foregroundStyle(Color.warningInk)
                         Spacer()
+                        if desk.mayDiscardRevision {
+                            TextAction("撤销回改", "arrow.uturn.backward", .plain, small: true) { desk.discardRevision() }
+                        }
                         TextAction("重新整理", "arrow.clockwise", .highlight, small: true) { desk.local() }
                     }
                 }
@@ -120,7 +123,7 @@ struct ReviewView: View {
     }
     @ViewBuilder private var stageActions: some View {
         let parts = Export.stages(desk.result?.body ?? "")
-        if !parts.isEmpty {
+        if desk.usable && !parts.isEmpty {
             Menu("分段复制") {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, text in
                     Button("第 \(index+1) 段与共同要求") { desk.copy(text) }
@@ -175,6 +178,9 @@ struct ReviewView: View {
     private var previousVersion: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("上一版正文").font(.headline)
+            if desk.previousChoicesDiffer {
+                Text("这一版的选择记录不同。恢复时一并切换，旧版缺少记录时清空选择。请核对操作范围。").font(.callout).foregroundStyle(Color.warningInk)
+            }
             ScrollView {
                 Text(desk.previousBodies.last ?? "").frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled).lineSpacing(5)
