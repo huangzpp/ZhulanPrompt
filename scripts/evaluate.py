@@ -125,6 +125,7 @@ if __name__=="__main__":
     parser.add_argument("run",help="unique independent local run name")
     parser.add_argument("stage",choices=["init","screen","run","totals","blind","audit"])
     parser.add_argument("--run-synthetic",action="store_true",help="explicitly authorize calls on approved synthetic sets")
+    parser.add_argument("--baseline",help="reuse every original arm from a completed earlier trial, only on init")
     parser.add_argument("--limit",type=int,default=42,choices=range(1,43),metavar="1..42")
     args=parser.parse_args()
     os.umask(0o077)
@@ -137,7 +138,28 @@ if __name__=="__main__":
         work.mkdir(mode=0o700,parents=True,exist_ok=False)
         shutil.copy2(ROOT/".build/debug/MingyiChecks",exe)
         sources={str(p.relative_to(ROOT)):sha(p) for d in ["Sources/ClarifyCore","Tests/ClarifyCoreTests","scripts"] for p in (ROOT/d).glob("*") if p.suffix in (".swift",".py")}
+        reused={}
+        if args.baseline:
+            if not args.baseline.isalnum() or args.baseline==args.run:sys.exit("Invalid comparison name")
+            prior=work.parent/args.baseline
+            conf=read(prior/"config.json")
+            check_names=["Sources/ClarifyCore/Codex.swift"]
+            assert conf["model"]=="gpt-6.1-terra" and conf["effort"]=="low" and conf["sets"]==HASHES
+            assert all(conf["sources"][k]==sources[k] for k in check_names)
+            entry="Tests/ClarifyCoreTests/main.swift"
+            previous=subprocess.check_output(["git","show",conf["commit"]+":"+entry],cwd=ROOT,text=True)
+            body=lambda s:s.split("func executeSynthetic()",1)[1].split("func verifyLive",1)[0]
+            assert body(previous)==body((ROOT/entry).read_text())
+            for row in groups["frozen"]:
+                path=prior/key(row)/"before.json"
+                doc=read(path)
+                assert doc["input_sha256"]==hashlib.sha256(json.dumps(project(row),sort_keys=True).encode()).hexdigest()
+                assert doc["reply"]["model"]==conf["model"] and doc["reply"]["text"].strip()
+                save(work/key(row)/"before.json",doc)
+                assert sha(work/key(row)/"before.json")==sha(path)
+                reused[key(row)]=sha(path)
         save(work/"config.json",{"model":"gpt-6.1-terra","effort":"low","binary":sha(exe),"sets":HASHES,
+             "reuse_original_arms":reused,"baseline_run":args.baseline,
              "sources":sources,"commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()})
         sys.exit()
     config=read(work/"config.json")

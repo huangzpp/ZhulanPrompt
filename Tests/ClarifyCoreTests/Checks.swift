@@ -86,6 +86,21 @@ func runChecks() throws {
     let decoded=try ModelWriter.decode(data,for:r)
     verify(decoded.body=="仅核对现有材料" && decoded.questions.count==1,"model wire format")
     do{_=try ModelWriter.decode("{}",for:r);verify(false,"reject empty response")}catch ModelProblem.invalid{verify(true,"reject empty response")}
+    for text in ["请写一条返修指令，给画图助手改颜色，保留形状","拟一份同事用的交接说明，教他复核库存","把这几行整理成单独发给助手的任务","write a prompt for another editor"] {
+        let d=Request(text)
+        verify(Delivery.asksForInstructions(d),"preserve instruction-writing layer")
+        verify(Delivery.preserve("请检查材料，回报实际结果。",for:d).hasPrefix("本轮只请你代拟"),"protect inner task")
+    }
+    for text in ["不用写提示词，直接在这里改","先做方案，不需要交接文档","帮我核对这份交接文档的错字","请给我写个程序生成交接单，完成后直接实施"] {
+        verify(!Delivery.asksForInstructions(Request(text)),"no false instruction layer: "+text)
+    }
+    var direct=Request("交给下一个助手写一条指令")
+    direct.output = .transfer
+    verify(!Delivery.asksForInstructions(direct),"explicit transfer")
+    direct.output = .general;direct.kind = .repair
+    verify(!Delivery.asksForInstructions(direct),"explicit repair")
+    let stage=Request("只要排查方案，程序启动很慢。")
+    verify(Composer.compose(stage).body.contains("暂不修改"),"diagnostic restriction")
     var long=Request(String(repeating:"示",count:16010))
     verify(long.issue != nil,"limit long input")
     long.input=""
