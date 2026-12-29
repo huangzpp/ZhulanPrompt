@@ -95,7 +95,9 @@ final class Desk: ObservableObject {
     let quick: Bool
     let store: Library
     private var originalRequest: Request?
+    private var previousSupplement: String?
     private var detached = false
+    private var provisional: (id: UUID, prior: Record?)?
     private var adjustmentBase: (body: String, request: Request)?
     private var draftWork: DispatchWorkItem?
     private var cancelKey: StopSignal?
@@ -135,7 +137,7 @@ final class Desk: ObservableObject {
     var visibleQuestions: [Question] {
         if isEditingAnswers {
             return questions.filter { q in
-                q.prerequisite.map { request.decisions[$0] != nil || request.skipped.contains($0) } ?? true
+                q.prerequisite.map { request.decisions[$0] != nil } ?? true
             }
         }
         return outstanding
@@ -146,7 +148,8 @@ final class Desk: ObservableObject {
             && Privacy.assess(result?.body ?? "") != .credential
     }
     var focusedRecord: Record {
-        var rec = Record(request, dirty ? nil : result)
+        var rec = Record(request, detached ? nil : result)
+        if dirty && !detached { rec.generatedFor = originalRequest }
         rec.id = current
         rec.starred = star
         rec.drafts = previousBodies
@@ -164,13 +167,16 @@ final class Desk: ObservableObject {
             self.error = error.localizedDescription
             return
         }
-        let isBlank = request.input.trim.isEmpty
+        let pristine = request == prefs.blank() && result == nil && !showFacts
+        let enabling = !prefs.saveHistory && new.saveHistory
         prefs = new
-        if isBlank {
-            request = prefs.blank()
-            incognito = !new.saveHistory || quick
+        if pristine { request = prefs.blank() }
+        if !new.saveHistory || quick {
+            incognito = true
+            withdrawProvisional()
+        } else if enabling && pristine {
+            incognito = false
         }
-        if !new.saveHistory { incognito = true }
         modal = nil
         didSaveSettings?()
         toast("已保存，默认设置用于新需求")
@@ -183,25 +189,52 @@ final class Desk: ObservableObject {
             if self?.latestToast == id { self?.notice = "" }
         }
     }
+    private func withdrawProvisional() {
+        guard let entry = provisional else { return }
+        history.removeAll { $0.id == entry.id }
+        if let prior = entry.prior {
+            history.append(prior)
+            history.sort { $0.modified > $1.modified }
+        }
+        provisional = nil
+    }
     func touch() {
         draftWork?.cancel()
-        guard !privateNow, !loading, !request.input.trim.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in self?.save() }
+        guard !privateNow, !request.input.trim.isEmpty else {
+            withdrawProvisional()
+            return
+        }
+        guard !loading else { return }
+        let work = DispatchWorkItem { [weak self] in self?.save(typing: true) }
         draftWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
-    func save() {
+    func save(typing: Bool = false) {
         draftWork?.cancel()
-        guard !privateNow, !request.input.trim.isEmpty else { return }
+        guard !privateNow, !request.input.trim.isEmpty else {
+            withdrawProvisional()
+            return
+        }
         var rec = focusedRecord
         if rec.sensitive { return }
         if let cached = history.first(where: { $0.id == current }) {
             rec.modified = cached.modified
-            if rec == cached { return }
+            if rec == cached && provisional?.id != current { return }
         }
         rec.modified = Date()
+        // Do not commit fragments while a user is still composing an unsubmitted request.
+        if typing && rec.result == nil && !rec.starred && phase == .write {
+            if provisional?.id != current {
+                withdrawProvisional()
+                provisional = (current, history.first { $0.id == current })
+            }
+            history.removeAll { $0.id == current }
+            history.insert(rec, at: 0)
+            return
+        }
         do {
             try store.save(rec, privateMode: false)
+            provisional = nil
             history.removeAll { $0.id == rec.id }
             history.insert(rec, at: 0)
         } catch { self.error = "无法保存到本机。" + error.localizedDescription }
@@ -216,6 +249,7 @@ final class Desk: ObservableObject {
             return
         }
         draftWork?.cancel()
+        withdrawProvisional()
         incognito.toggle()
         if incognito {
             current = UUID()
@@ -223,7 +257,7 @@ final class Desk: ObservableObject {
             toast("从现在起不留历史，原有历史不变")
         } else {
             current = UUID()
-            toast("已开启本机留存")
+            toast("已开启本机留存，当前内容也将保存")
             touch()
         }
     }
@@ -234,7 +268,14 @@ final class Desk: ObservableObject {
         toast(star ? "已收藏" : "已取消收藏")
     }
     func forget(_ rec: Record) {
+        if provisional?.id == rec.id && provisional?.prior == nil {
+            withdrawProvisional()
+            reset(skipSave: true)
+            toast("已清除未保存的草稿")
+            return
+        }
         do {
+            if provisional?.id == rec.id { provisional = nil }
             try store.trash(rec.id)
             history.removeAll { $0.id == rec.id }
             if current == rec.id { reset(skipSave: true) }
@@ -244,14 +285,16 @@ final class Desk: ObservableObject {
     func reset(_ next: Request? = nil, skipSave: Bool = false) {
         stop(quiet: true)
         if !skipSave { save() }
+        withdrawProvisional()
         draftWork?.cancel()
         current = UUID()
         editorSession = UUID()
         detached = false
+        previousSupplement = nil
         adjustmentBase = nil
         result = nil
         previousBodies = []
-        originalRequest = nil
+        originalRequest = next
         request = next ?? prefs.blank()
         star = false
         questions = []
@@ -274,6 +317,18 @@ final class Desk: ObservableObject {
         error = ""
         focusKey = UUID()
     }
+    func startCopy(_ record: Record) {
+        var copy = record.request
+        copy.decisions = [:]
+        copy.skipped = []
+        copy.facts = ""
+        copy.previous = ""
+        copy.correction = ""
+        copy.kind = .compose
+        copy.guidance = prefs.guidance
+        reset(copy)
+        toast("只沿用原话和写法，请重新核对范围与权限")
+    }
     func useSample(_ sample: Sample) {
         reset(sample.request)
         toast("已填入示例，可先修改")
@@ -287,12 +342,13 @@ final class Desk: ObservableObject {
         current = rec.id
         star = rec.starred
         result = rec.result
-        originalRequest = rec.request
+        originalRequest = rec.generatedFor ?? rec.request
         previousBodies = rec.drafts
         incognito = !prefs.saveHistory || quick
         if let result, result.model != nil { adjustmentBase = (result.body, rec.request) }
         questions = rec.result?.questions.isEmpty == false ? rec.result!.questions : Rules.questions(request)
-        phase = rec.result == nil ? .write : .review
+        phase = rec.generatedFor != nil && !questions.isEmpty ? .ask : rec.result == nil ? .write : .review
+        isEditingAnswers = phase == .ask
     }
     func endSession() {
         let wasPrivate = privateNow
@@ -315,9 +371,12 @@ final class Desk: ObservableObject {
             || request.kind != saved.kind || request.previous != saved.previous
             || request.correction != saved.correction
         {
-            if !detached, history.contains(where: { $0.id == current && $0.result != nil }) {
-                current = UUID()
-                star = false
+            if !detached && result != nil {
+                if !quick {
+                    current = UUID()
+                    star = false
+                }
+                previousBodies = []
                 detached = true
             }
             adjustmentBase = nil
@@ -332,14 +391,13 @@ final class Desk: ObservableObject {
             return
         }
         if phase != .ask {
-            let confirmed = questions.filter {
-                $0.id.hasPrefix("ai.") && (request.decisions[$0.id] != nil || request.skipped.contains($0.id))
+            let next = Rules.questions(request)
+            let confirmed = questions.filter { old in
+                !next.contains(where: { $0.id == old.id })
+                    && (request.decisions[old.id] != nil || request.skipped.contains(old.id))
             }
-            questions = Rules.questions(request) + confirmed
+            questions = next + confirmed
             isEditingAnswers = false
-            let allowed = Set(questions.map(\.id))
-            request.decisions = request.decisions.filter { allowed.contains($0.key) || $0.key.hasPrefix("ai.") }
-            request.skipped = request.skipped.intersection(allowed)
         }
         if !outstanding.isEmpty {
             phase = .ask
@@ -365,7 +423,9 @@ final class Desk: ObservableObject {
                     return "- " + q.text + "\n  " + a
                 }
                 if !additions.isEmpty {
-                    let updated = prior.body + "\n\n以下补充以本次确认为准\n" + additions.joined(separator: "\n")
+                    let supplement = "\n\n以下补充以本次确认为准\n" + additions.joined(separator: "\n")
+                    let updated = prior.body + supplement
+                    previousSupplement = supplement
                     let notes = questions.filter { request.decisions[$0.id] == nil }.map(\.text)
                     publish(
                         Advice(
@@ -384,7 +444,7 @@ final class Desk: ObservableObject {
         publish(Composer.compose(request, questions: questions))
     }
     func publish(_ advice: Advice) {
-        if let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
+        if !detached, let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
             previousBodies = Array((previousBodies + [previous]).suffix(12))
         }
         originalRequest = request
@@ -402,7 +462,21 @@ final class Desk: ObservableObject {
         save()
     }
     func beginAnswers() {
-        if let result, result.model != nil, !dirty { adjustmentBase = (result.body, request) }
+        if let result, !dirty {
+            if result.model != nil {
+                adjustmentBase = (result.body, request)
+                previousSupplement = nil
+            } else if let prior = adjustmentBase, let added = previousSupplement {
+                if let span = result.body.range(of: added, options: .backwards) {
+                    var base = result.body
+                    base.removeSubrange(span)
+                    adjustmentBase = (base, prior.request)
+                } else if result.body != prior.body {
+                    error = "手动修改过确认区。请先核对旧选择，避免在新稿里保留相反要求。"
+                    return
+                }
+            }
+        }
         isEditingAnswers = outstanding.isEmpty
         phase = .ask
     }

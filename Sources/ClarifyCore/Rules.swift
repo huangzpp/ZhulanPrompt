@@ -199,7 +199,7 @@ public enum Rules {
     public static func pending(_ r: Request, in all: [Question]) -> [Question] {
         all.filter { q in
             guard r.decisions[q.id]?.trim.isEmpty != false && !r.skipped.contains(q.id) else { return false }
-            if let p = q.prerequisite { return r.decisions[p] != nil || r.skipped.contains(p) }
+            if let p = q.prerequisite { return r.decisions[p] != nil }
             return true
         }
     }

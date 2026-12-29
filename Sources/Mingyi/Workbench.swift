@@ -247,8 +247,8 @@ private struct HistoryRow: View {
         .buttonStyle(.plain).onHover { over = $0 }.help(record.request.title)
         .contextMenu {
             Button("打开") { desk.open(record) }
-            if let result = record.result { Button("复制成稿") { desk.copy(result.body) } }
-            Button("作为新需求") { desk.reset(record.request) }
+            if record.generatedFor == nil, let result = record.result { Button("复制成稿") { desk.copy(result.body) } }
+            Button("作为新需求") { desk.startCopy(record) }
             Divider()
             Button("移到废纸篓", role: .destructive) { desk.deleteTarget = record }
         }

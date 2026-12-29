@@ -111,7 +111,10 @@ public enum Composer {
             .compactMap { r.decisions[$0] }
         let answers = chosen + rest
         let unresolved = qs.filter { r.decisions[$0.id] == nil }
-        let (cue, why) = cue(r)
+        let suggestion = cue(r)
+        let omit = Integrity.conflictsWithCue(r) && r.kind == .compose
+        let cue = omit ? "" : suggestion.0
+        let why = omit ? "保留本次明确范围，没有额外增加执行要求。" : suggestion.1
         var parts = [String]()
         if r.kind == .repair {
             parts += [
@@ -140,7 +143,9 @@ public enum Composer {
             parts.append("仍需确认（不要代为决定）\n" + unresolved.map { "- " + $0.text }.joined(separator: "\n"))
         }
         if !cue.isEmpty && !answers.contains(cue) && !src.contains(cue) { parts.append(cue) }
-        if !r.guidance.trim.isEmpty { parts.append("表达偏好（以本次要求为准）\n" + r.guidance.trim) }
+        if !r.guidance.trim.isEmpty && !Integrity.literalTask(r) && !Rules.limitsScope(r.input) {
+            parts.append("表达偏好（以本次要求为准）\n" + r.guidance.trim)
+        }
         let main = parts.joined(separator: "\n\n")
         var draft = main
         switch r.output {
@@ -195,11 +200,15 @@ public enum Composer {
             draft = src
         }
         let explanation =
-            draft == src
-            ? "原话已经清楚，可以直接使用。"
-            : (r.output == .stages ? "拆成可接续的三段，各段保留输入、交付和验收条件。" : (!answers.isEmpty ? "将你刚确认的选择写进指令，未决项单独保留。" : why))
+            !unresolved.isEmpty
+            ? "尚未确认的选择单独列出，不作为本次授权。"
+            : draft == src
+                ? "原话已经清楚，可以直接使用。"
+                : (r.output == .stages
+                    ? "拆成可接续的三段，各段保留输入、交付和验收条件。" : (!answers.isEmpty ? "将你刚确认的选择写进指令，未决项单独保留。" : why))
         return Advice(
-            draft, explanation: explanation, interpretation: r.kind == .repair ? r.correction.trim : src, notes: notes
+            draft == src ? r.input : draft, explanation: explanation,
+            interpretation: r.kind == .repair ? r.correction.trim : src, notes: notes
         )
     }
 }

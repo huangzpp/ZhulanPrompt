@@ -88,7 +88,7 @@ public struct Request: Sendable, Equatable, Codable {
     public var content: String {
         ([input, facts] + (kind == .repair ? [previous, correction] : [])
             + decisions.sorted(by: { $0.key < $1.key }).map(\.value) + [guidance])
-            .joined(separator: "\n")
+            .filter { !$0.isEmpty }.joined(separator: "\n")
     }
     public var valid: Bool {
         !input.trim.isEmpty && (kind == .compose || (!correction.trim.isEmpty && !previous.trim.isEmpty))
@@ -159,6 +159,8 @@ public struct Record: Identifiable, Codable, Equatable {
     public var modified = Date()
     public var request: Request
     public var result: Advice?
+    /// The last finished draft may belong to earlier choices during a pending revision.
+    public var generatedFor: Request?
     public var starred = false
     public var drafts: [String] = []
     public init(_ r: Request, _ a: Advice? = nil) {
@@ -167,6 +169,9 @@ public struct Record: Identifiable, Codable, Equatable {
     }
     public var sensitive: Bool {
         var texts = [request.content, request.previous, request.correction] + drafts
+        if let old = generatedFor {
+            texts += [old.content, old.previous, old.correction] + Array(old.skipped) + Array(old.decisions.keys)
+        }
         texts += Array(request.skipped) + Array(request.decisions.keys)
         if let a = result {
             texts +=
@@ -180,7 +185,7 @@ public enum Privacy: String {
     case normal, internalData, credential
     public static func assess(_ s: String) -> Self {
         if s.matches(
-            #"(?i)(?:api[_-]?key|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|秘钥|密钥|验证码)["']?\s*[:：=]\s*["']?[^,\s"'}]+|(?:^|\s)(?:AKIA|ASIA)[A-Z0-9]{16}\b"#
+            #"(?i)(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|秘钥|密钥|验证码)["']?\s*[:：=]\s*["']?[^,\s"'}]+|(?:^|\s)(?:AKIA|ASIA)[A-Z0-9]{16}\b"#
         ) {
             return .credential
         }
@@ -188,6 +193,11 @@ public enum Privacy: String {
             #"(?:-----BEGIN (?:[A-Z]+ )?PRIVATE KEY|(?:sk|ghp|gho|xox[baprs]|github_pat)[_-][a-z0-9_-]{10,}|(?:password|secret|access[_ -]?token|api[_ -]?key|authorization|口令|密码|密钥|验证码)\s*(?:[：:=]|为|是)\s*\S+|bearer\s+\S{8,}|https?://[^/\s:]+:[^/\s]+@)"#
         ) {
             return .credential
+        }
+        if s.matches(
+            #"(?:请勿|不要|不准|不许|不允许|禁止|严禁|不能|不可|不得|不必|切勿|勿|别|不)\s*(?:再|自动|将本次内容|把内容|向外|对外|传到|发送到|提交给)?\s*(?:上传|联网|上网|外传|外发|传给模型|传给大模型|发给模型|发到云端|发送到云端|保存到历史|保存历史|留记录|存入历史|记录历史|留存|留痕|保存|写入历史)|(?:仅限|只在|仅在|限于|只限)(?:本地|本机|离线)|(?:本地|本机|离线)处理|不出本地|无痕(?:模式|处理)|do not (?:upload|save|retain|send to the cloud)|local only"#
+        ) {
+            return .internalData
         }
         if s.hasAny([
             "保密", "客户名单", "内部资料", "公司内部", "不得外传", "内部文件", "不外传", "仅限内部", "底价", "商业机密", "内部配方", "未公开配方", "身份证", "内部报价",
@@ -205,7 +215,7 @@ public enum Privacy: String {
     public var message: String {
         switch self {
         case .normal: return ""
-        case .internalData: return "可能包含内部或个人信息。本次仅在本机处理，不留历史。"
+        case .internalData: return "材料可能敏感或要求本地处理。本次不外发、不写新历史，已有记录不变。"
         case .credential: return "疑似包含密钥或口令。请移除后再继续，不留历史。"
         }
     }

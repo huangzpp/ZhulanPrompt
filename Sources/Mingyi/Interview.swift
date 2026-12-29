@@ -117,7 +117,9 @@ private struct QuestionCard: View {
                 if multi || question.allowsMultiple {
                     TextAction(multi ? "单选" : "多选", "", .plain, small: true) {
                         multi.toggle()
-                        checked = Set(question.options.filter { selected?.contains($0) == true })
+                        let split = splitAnswer(selected)
+                        checked = split.checked
+                        custom = multi ? split.other : selected ?? ""
                     }
                 }
                 TextAction(desk.request.skipped.contains(question.id) ? "已跳过" : "跳过", "", .plain, small: true) {
@@ -184,6 +186,22 @@ private struct QuestionCard: View {
             guard let selected, !question.options.contains(selected) else { return }
             custom = selected
         }
+    }
+    private func splitAnswer(_ value: String?) -> (checked: Set<String>, other: String) {
+        var rest = value ?? ""
+        var choices = Set<String>()
+        for item in question.options {
+            if rest == item {
+                choices.insert(item)
+                rest = ""
+                break
+            }
+            if rest.hasPrefix(item + "、") {
+                choices.insert(item)
+                rest = String(rest.dropFirst(item.count + 1))
+            }
+        }
+        return (choices, rest)
     }
     private func save() {
         var pieces = multi ? question.options.filter { checked.contains($0) } : []
