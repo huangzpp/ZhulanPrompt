@@ -93,6 +93,7 @@ public enum ModelWriter {
     public static func decode(_ response: String, for r:Request) throws -> Advice {
         guard let result = try? JSONDecoder().decode(Wire.self,from:Data(response.utf8)),
               !result.body.trim.isEmpty, result.body.count < 30000 else {throw ModelProblem.invalid}
+        if Integrity.reversesRestriction(r,body:result.body.trim) {throw ModelProblem.reversedScope}
         let follow = (r.depth == .fast ? [] : Array(result.questions.prefix(3))).compactMap { q -> Question? in
             let ask=q.ask.trim
             let options=q.options.map(\.trim).filter{!$0.isEmpty}

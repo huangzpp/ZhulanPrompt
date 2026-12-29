@@ -33,7 +33,7 @@ public enum Rules {
     public static func questions(_ request: Request) -> [Question] {
         let s = (request.input + "\n" + request.facts + (request.kind == .repair ? "\n" + request.correction : "")).trim
         let deep = request.depth == .deep || request.depth == .grill
-        guard request.depth != .fast, !s.isEmpty, request.kind != .repair else { return [] }
+        guard request.depth != .fast, !s.isEmpty, request.kind != .repair, !Integrity.literalTask(request) else { return [] }
         var qs: [Question] = []
         func add(_ id: String,_ text: String,_ options: [String],_ why: String, dependent: String? = nil) {
             qs.append(Question(id,text,options,why,after: dependent))
@@ -97,6 +97,13 @@ public enum Rules {
             }
         }
         return Array(qs.prefix(deep ? 8 : 3))
+    }
+    /// Bulk acceptance can never turn a model-suggested operation into authorization.
+    /// For permission choices, ask the person to answer explicitly or leave it open.
+    public static func recommendation(_ q:Question)->String? {
+        let items=([q.text]+q.options).joined(separator:" ")
+        if q.id.hasPrefix("ai.") && items.matches(#"允许|授权|能否.{0,6}(改|发|删|做|写)|操作权限|删除|清空|更改|改动|覆盖|发布|上线|上传|外发|代发|通知所有|付款|付费|购买|预算|下单|跨机|远程|发送|写入|移动|修改原|执行|部署|登录|同步|授权码|交付客户|\b(delete|send|edit|write|pay|authorization|approve|replace|deploy)\b"#) {return nil}
+        return q.options.first
     }
     public static func pending(_ r: Request, in all:[Question]) -> [Question] {
         all.filter { q in

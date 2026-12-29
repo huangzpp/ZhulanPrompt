@@ -304,9 +304,17 @@ struct ComposeView:View {
     }
     private var examples:some View {
         VStack(alignment:.leading,spacing:12){
-            Caption("从一个例子开始")
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:125),spacing:10)],spacing:10) {
-                ForEach(Sample.allCases){sample in
+            HStack {
+                Caption("从一个例子开始")
+                Spacer()
+                Menu("更多示例") {
+                    ForEach(Sample.allCases.filter{!Sample.featured.contains($0)}) {sample in
+                        Button {desk.useSample(sample)} label:{ Label(sample.rawValue,systemImage:sample.icon) }
+                    }
+                }.font(.caption).menuStyle(.borderlessButton).fixedSize().foregroundStyle(Color.lake)
+            }
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:0),spacing:10),count:4),spacing:10) {
+                ForEach(Sample.featured){sample in
                     Button {desk.useSample(sample)} label:{
                         HStack(spacing:8){
                             Image(systemName:sample.icon).foregroundStyle(Color.lake)

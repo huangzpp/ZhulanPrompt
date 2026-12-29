@@ -99,6 +99,26 @@ public final class Library {
     }
 }
 public enum Export {
+    /// Split only a recognized, complete format. When someone loses a boundary while editing,
+    /// the original text can always be saved as a single document.
+    public static func stages(_ source:String)->[String] {
+        let regex = try? NSRegularExpression(pattern:#"(?m)^(?:#{1,4}\s*)?(?:0[1-4]\s{2,}|第[一二三四1-4]阶段[ 　：:·\-]|阶段[一二三四1-4][ 　：:·\-])"#)
+        let raw=source as NSString
+        guard let hits=regex?.matches(in:source,range:NSRange(location:0,length:raw.length)),
+              (2...4).contains(hits.count) else {return []}
+        let identifiers=["一","二","三","四"]
+        let prefix=raw.substring(to:hits[0].range.location).trim
+        var parts=[String]()
+        for (index,m) in hits.enumerated() {
+            let head=raw.substring(with:m.range)
+            if !head.contains(String(index+1)) && !head.contains(identifiers[index]) {return []}
+            let end=index+1<hits.count ? hits[index+1].range.location : raw.length
+            let section=raw.substring(with:NSRange(location:m.range.location,length:end-m.range.location)).trim
+            guard section.hasAny(["输入","材料","依据"]),section.hasAny(["交付","产出","输出"]),section.contains("验收") else {return []}
+            parts.append([prefix,section].filter{!$0.isEmpty}.joined(separator:"\n\n"))
+        }
+        return parts
+    }
     private static func section(_ heading:String,_ content:String) -> String {
         "## " + heading + "\n\n" + content.trim
     }

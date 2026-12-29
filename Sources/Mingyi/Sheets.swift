@@ -139,6 +139,7 @@ struct HelpView:View {
                     item("让我先确认方向","$mingyi 先说你理解的目标，等我确认后在这里做。")
                     item("只要一份成稿","$mingyi 只优化，不执行。")
                     item("本次对话一直这样","$mingyi 这个对话以后都先理清再直接做，只有影响结果的选择才问我。")
+                    item("其他模型也能用 · 本对话约定","本对话请先用已有信息理清目标、限制和交付物。要求清楚就直接在这里做，只问会改变结果的选择。只要优化或方案时就停在那一步。代拟给别人的任务只交文稿，不代为操作。保留原话里的阶段和权限，不编造事实。")
                     Text("已打开的会话可能需要刷新技能列表。未加载时也可以直接说「用现有上下文理清需求后，在这里继续做」。")
                         .font(.callout).foregroundStyle(Color.dim).fixedSize(horizontal:false,vertical:true)
                     Divider()

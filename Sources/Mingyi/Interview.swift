@@ -103,11 +103,19 @@ private struct QuestionCard: View {
             }
             Text(question.reason).font(.system(size:13)).foregroundStyle(Color.dim).lineSpacing(3)
                 .fixedSize(horizontal:false,vertical:true)
+            if Rules.recommendation(question)==nil {
+                Label("涉及操作范围，请自己选择或跳过。",systemImage:"hand.raised").font(.caption).foregroundStyle(Color.warningInk)
+            }
             ForEach(Array(question.options.enumerated()),id:\.offset) {index,item in
                 let on=multi ? checked.contains(item) : selected==item
                 Button {
                     if multi {
-                        if on {checked.remove(item)} else {checked.insert(item)}
+                        if on {checked.remove(item)} else {
+                            if question.id=="speed",let unsure=question.options.first {
+                                if index==0 {checked.removeAll()} else {checked.remove(unsure)}
+                            }
+                            checked.insert(item)
+                        }
                     } else {desk.answer(question,item)}
                 } label:{
                     HStack(spacing:10) {
@@ -116,7 +124,7 @@ private struct QuestionCard: View {
                         Text(item).font(.system(size:13)).multilineTextAlignment(.leading)
                             .fixedSize(horizontal:false,vertical:true)
                         Spacer(minLength:2)
-                        if index==0 {
+                        if index==0 && Rules.recommendation(question) != nil {
                             Text("推荐").font(.system(size:11,weight:.medium)).foregroundStyle(Color.lake)
                                 .padding(.horizontal,7).padding(.vertical,3).background(Color.lake.opacity(0.10),in:Capsule())
                         }

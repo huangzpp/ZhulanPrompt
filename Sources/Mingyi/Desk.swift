@@ -9,6 +9,8 @@ enum Modal: String, Identifiable { case cloud, preferences, help, handoff
 }
 enum Sample: String, CaseIterable, Identifiable {
     case software = "改进软件", brief = "整理周报", fix = "纠正跑偏", transfer = "跨机接手"
+    case audit = "外盘核对", research = "研究证据", pitch = "竞品机会", creative = "看板设计", comparison = "同比口径"
+    static let featured:[Sample] = [.software,.brief,.fix,.transfer]
     var id:String {rawValue}
     var icon:String {
         switch self {
@@ -16,6 +18,11 @@ enum Sample: String, CaseIterable, Identifiable {
         case .brief:return "doc.text"
         case .fix:return "arrow.uturn.backward"
         case .transfer:return "arrow.left.arrow.right"
+        case .audit:return "externaldrive"
+        case .research:return "chart.xyaxis.line"
+        case .pitch:return "lightbulb"
+        case .creative:return "rectangle.on.rectangle"
+        case .comparison:return "chart.bar"
         }
     }
     var request:Request {
@@ -28,6 +35,21 @@ enum Sample: String, CaseIterable, Identifiable {
             r.previous="已按名称匹配，建议直接删除同名文件。"
             r.correction="同名不一定是同一份，重新区分能确认重复和需要人工核对的文件，仍然只列清单。"
             return r
+        case .audit:return Request("帮我整理一下这批外盘资料，看看有没有缺的。上次有一批允许补齐，这次还没定。")
+        case .research:
+            var r=Request("这两张 DSC 曲线峰的位置不一样。帮我看看，能不能说明新样品更稳定？")
+            r.scenario = .science
+            return r
+        case .pitch:
+            var r=Request("同类新品最近挺多，想看看有什么机会。先帮我判断值不值得继续投入。")
+            r.scenario = .innovation
+            return r
+        case .creative:
+            var r=Request("帮我想一个家用看板，参考这张图的科技感。日常只想一眼看到每个房间有没有设备开着。")
+            r.scenario = .life
+            return r
+        case .comparison:
+            return Request("把今年前十个月和去年全年的两组数字做成一页汇报，给负责人看同比。")
         case .transfer:
             var r=Request("这个项目现在在 M1 上开发，后面要在 M5 上接着做。给下一位开发者一段接手说明。")
             r.output = .transfer
@@ -222,7 +244,8 @@ final class Desk: ObservableObject {
             error=privacy == .credential ? privacy.message : (request.issue ?? "请补齐内容。");return
         }
         if phase != .ask {
-            questions=Rules.questions(request)
+            let confirmed=questions.filter{$0.id.hasPrefix("ai.") && (request.decisions[$0.id] != nil || request.skipped.contains($0.id))}
+            questions=Rules.questions(request)+confirmed
             isEditingAnswers=false
             let allowed=Set(questions.map(\.id))
             request.decisions=request.decisions.filter{allowed.contains($0.key) || $0.key.hasPrefix("ai.")}
@@ -280,10 +303,15 @@ final class Desk: ObservableObject {
         Rules.answer(q,value:text,r:&request,all:questions)
     }
     func recommended() {
-        for q in visibleQuestions where request.decisions[q.id] == nil && !request.skipped.contains(q.id) {
-            answer(q,q.options.first)
+        let currentRound=Array(visibleQuestions.prefix(isEditingAnswers ? 20:3))
+        var manual=false
+        for q in currentRound where request.decisions[q.id] == nil && !request.skipped.contains(q.id) {
+            guard let value=Rules.recommendation(q) else {manual=true;continue}
+            answer(q,value)
         }
         isEditingAnswers=false
+        if manual {toast("操作范围由你单独选择，也可以跳过")}
+        if outstanding.isEmpty {finishLocal()}
     }
     func reformat(_ output:Output) {
         guard request.output != output else {return}

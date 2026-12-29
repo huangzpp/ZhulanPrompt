@@ -33,7 +33,13 @@ func runChecks() throws {
         r.output=type
         let text=Composer.compose(r).body
         verify(text.contains(r.input) && text.contains("保留原件"),type.rawValue+" preserves scope")
-        if type == .stages {verify(text.components(separatedBy:"验收与接续").count==4,"three connected segments")}
+        if type == .stages {
+            verify(text.components(separatedBy:"验收与接续").count==4,"three connected segments")
+            let parts=Export.stages(text)
+            verify(parts.count==3 && parts.allSatisfy{$0.contains(r.input) && $0.contains("保留原件")},"each stage contains full context")
+            verify(!parts.isEmpty && !parts[0].contains("独立检查"),"single stage excludes other assignments")
+            verify(Export.stages(text.replacingOccurrences(of:"02  完成",with:"04  完成")).isEmpty,"no unsafe splitting after edits")
+        }
     }
     r=Request("工作台打开有点慢，帮我优化一下")
     r.depth = .grill
@@ -75,6 +81,12 @@ func runChecks() throws {
     verify(Submission(Request("密码=example_1234"),questions:[]).message==nil,"credential rejected")
     verify(Submission(Request("这份资料仅限内部，不要上传"),questions:[]).message==nil,"sensitive input stays local")
     verify(!Codex.authentic(URL(fileURLWithPath:"/bin/echo")),"reject non-Codex binary")
+    verify(Privacy.assess(#"{"api_key":"synthetic"}"#) == .credential,"structured credentials rejected")
+    verify(Privacy.assess(#"{"client_secret": "synthetic"}"#) == .credential,"structured secrets rejected")
+    verify(Integrity.reversesRestriction(Request("先列出，不要删除原件。"),body:"请直接删除原件。"),"block reversed deletion")
+    verify(Integrity.reversesRestriction(Request("Do not publish this."),body:"Please publish this."),"block reversed publication")
+    verify(!Integrity.reversesRestriction(Request("禁止删除。"),body:"只列出待核对项目，不要删除。"),"preserve negative guard")
+    verify(Rules.questions(Request("把“周报”翻译成英文，只回复译文。")).isEmpty,"skip irrelevant audience check")
     verify(Privacy.assess("me@example.net") == .internalData,"email protected")
     verify(Privacy.assess("联系 13800000000") == .internalData,"phone protected")
     verify(Privacy.assess("token 容量有多大？") == .normal,"benign discussion")
@@ -83,6 +95,9 @@ func runChecks() throws {
     r.previous="密钥=synthetic_demo"
     verify(Record(r).sensitive,"hidden repair field protected")
     let data=#"{"body":"仅核对现有材料","why":"保留边界","intent":"核对材料","cautions":[],"questions":[{"ask":"这次做到哪里？","reason":"避免误操作","options":["只看","先给清单"]}]}"#
+    verify(Rules.recommendation(Question("ai.scope","是否允许写入？",["允许","暂不允许"],""))==nil,"no blanket authorization")
+    verify(Rules.recommendation(Question("ai.authority","怎么处理？",["删除并上传","本机清点"],""))==nil,"block unsafe first recommendation")
+    verify(Rules.recommendation(Question("ai.audience","给谁看？",["组内","同学"],""))=="组内","ordinary recommendations usable")
     let decoded=try ModelWriter.decode(data,for:r)
     verify(decoded.body=="仅核对现有材料" && decoded.questions.count==1,"model wire format")
     do{_=try ModelWriter.decode("{}",for:r);verify(false,"reject empty response")}catch ModelProblem.invalid{verify(true,"reject empty response")}

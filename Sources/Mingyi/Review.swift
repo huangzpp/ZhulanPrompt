@@ -41,6 +41,7 @@ struct ReviewView:View {
                         HStack(spacing:6){
                             Caption("正文可编辑","pencil.line")
                             Spacer()
+                            if desk.request.output == .stages {stageActions}
                             Text("\(desk.result?.body.count ?? 0) 字").font(.caption).foregroundStyle(Color.dim)
                             IconAction("square.and.arrow.up","导出正文或交接说明"){desk.modal = .handoff}
                                 .disabled(!desk.usable)
@@ -96,6 +97,16 @@ struct ReviewView:View {
                         .disabled(!desk.usable).keyboardShortcut("c",modifiers:[.shift,.command]).help("仅复制可编辑框的正文  ⇧⌘C")
                 }.padding(.top,2)
             }.padding(.horizontal,desk.quick ? 19:27).padding(.top,8).padding(.bottom,desk.quick ? 17:24)
+        }
+    }
+    @ViewBuilder private var stageActions:some View {
+        let parts=Export.stages(desk.result?.body ?? "")
+        if !parts.isEmpty {
+            Menu("分段复制"){
+                ForEach(Array(parts.enumerated()),id:\.offset) {index,text in
+                    Button("第 \(index+1) 段与共同要求"){desk.copy(text)}
+                }
+            }.fixedSize().disabled(!desk.usable).font(.caption)
         }
     }
     private var outputMenu: some View {

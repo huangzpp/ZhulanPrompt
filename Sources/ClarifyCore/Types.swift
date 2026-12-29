@@ -126,8 +126,9 @@ public struct Record: Identifiable, Codable, Equatable {
 public enum Privacy: String {
     case normal, internalData, credential
     public static func assess(_ s:String) -> Self {
+        if s.matches(#"(?i)(?:api[_-]?key|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|秘钥|密钥|验证码)["']?\s*[:：=]\s*["']?[^,\s"'}]+|(?:^|\s)(?:AKIA|ASIA)[A-Z0-9]{16}\b"#) {return .credential}
         if s.matches(#"(?:-----BEGIN (?:[A-Z]+ )?PRIVATE KEY|(?:sk|ghp|gho|xox[baprs]|github_pat)[_-][a-z0-9_-]{10,}|(?:password|secret|access[_ -]?token|api[_ -]?key|authorization|口令|密码|密钥|验证码)\s*(?:[：:=]|为|是)\s*\S+|bearer\s+\S{8,}|https?://[^/\s:]+:[^/\s]+@)"#) { return .credential }
-        if s.hasAny(["保密","客户名单","内部资料","公司内部","不得外传","内部文件","不外传","仅限内部","底价","商业机密","内部配方","未公开配方","身份证","内部报价","真实配方","病历","confidential","/Users/","仅本机","隐私","不要上传","禁止上传","不要联网","不出本机","不发云端"]) ||
+        if s.hasAny(["保密","客户名单","内部资料","公司内部","不得外传","内部文件","不外传","仅限内部","底价","商业机密","内部配方","未公开配方","身份证","内部报价","真实配方","病历","confidential","/Users/","仅本机","只在本机","不要外传","不许外传","不可外传","商业秘密","个人资料","私人信息","内部数据","涉密","隐私","不要上传","禁止上传","不要联网","不出本机","不发云端"]) ||
             s.matches(#"(?:\b\d{17}[\dx]\b|(?<!\d)1[3-9]\d{9}(?!\d)|[\w.+-]+@[\w.-]+\.\w{2,}|(?:\b10\.|192\.168\.)\d+\.\d+)"#) { return .internalData }
         return .normal
     }
