@@ -57,4 +57,3 @@ done
 "$work/client" "$service"
 grep -q "Provider verified" "$work/provider.log"
 test ! -e "$work/synthetic-store/Records"
-
