@@ -59,8 +59,22 @@ final class WindowChecks {
             editor.insertText("替换后的需求",replacementRange:editor.selectedRange())
             check(desk.request.input=="替换后的需求","editing existing content")
         }
-        desk.prefs.appearance = .light
+        desk.reset();desk.prefs.appearance = .light
         await shot(main,"home-light")
+        check(main.appearance?.name == .aqua,"forced light theme")
+        desk.request.input="只回复收到"
+        if let e=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:0,windowNumber:main.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36){
+            check(main.performKeyEquivalent(with:e) && desk.phase == .review,"command return submits in owned window")
+        } else {check(false,"command return event")}
+        let plain=NSPasteboard.withUniqueName()
+        defer {plain.releaseGlobally()}
+        check(desk.copy(desk.result?.body ?? "",board:plain) && plain.string(forType:.string)=="只回复收到","copy exact body to private test board")
+        check(plain.types?.contains(.rtf)==false,"copy plain text only")
+        desk.loading=true
+        if let e=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:main.windowNumber,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53) {
+            main.sendEvent(e)
+            check(!desk.loading,"escape cancels even inside native editor")
+        }
         desk.useSample(.software)
         desk.notice=""
         desk.local()
@@ -76,7 +90,10 @@ final class WindowChecks {
         desk.previous()
         check(!desk.result!.body.contains("本轮任务"),"previous version restored")
         desk.phase = .write
+        let savedID=desk.current
         desk.request.input="新的问题"
+        desk.changedInput();desk.save()
+        check(savedID != desk.current && desk.history.contains{$0.id==savedID && $0.result != nil},"historical result preserved while editing a new request")
         check(!desk.usable,"no submission of stale generation")
         desk.useSample(.fix);desk.notice=""
         await shot(main,"repair")
@@ -86,6 +103,7 @@ final class WindowChecks {
         desk.prefs.appearance = .dark
         desk.reset()
         await shot(main,"small-dark")
+        check(main.appearance?.name == .darkAqua,"forced dark theme")
         desk.useSample(.brief);desk.notice=""
         desk.local()
         check(desk.phase == .ask && desk.questions.first?.id=="audience","office deliverable outranks background")
@@ -129,9 +147,47 @@ final class WindowChecks {
         await captureSheet("help",HelpView(desk:desk))
         desk.finishLocal()
         await captureSheet("export",ExportView(desk:desk))
+        desk.reset(Request("整理后交接"))
+        let ask=Question("ai.读者","谁会阅读？",["项目组","其他人"],"受众影响格式")
+        desk.publish(Advice("已有精修稿",explanation:"测试",interpretation:"交接",model:"Fixture",questions:[ask]))
+        desk.beginAnswers()
+        desk.answer(ask,"项目组");desk.finishLocal()
+        check(desk.result?.body.contains("已有精修稿")==true && desk.result?.body.contains("项目组")==true,"local follow-up keeps refined result")
+        check(host.responds(to:NSSelectorFromString("clarifySelection:userData:error:")),"exported Services selector")
+        serviceChecks()
         main.close()
         print("Native UI checks: \(passed) passed, \(errors.count) failed")
         exit(errors.isEmpty ? 0:2)
+    }
+    private func serviceChecks() {
+        let board=NSPasteboard.withUniqueName()
+        defer {board.releaseGlobally();host.serviceFixture=nil}
+        let source="请把下面一句话翻译成英文。"
+        board.clearContents();board.setString(source,forType:.string)
+        var reason:NSString?
+        host.serviceFixture={d,_ in
+            self.check(d.quick && d.incognito && d.request.input==source && d.phase == .review,"selected service input")
+            d.finishLocal()
+            d.result?.body="经过人工核对的正文"
+            d.replace()
+            if d.error != "" {NSApp.abortModal()}
+        }
+        host.clarifySelection(board,userData:nil,error:&reason)
+        check(reason==nil && board.string(forType:.string)=="经过人工核对的正文","only explicit replacement returned to service")
+        board.clearContents();board.setString(source,forType:.string)
+        host.serviceFixture={d,_ in NSApp.abortModal()}
+        host.clarifySelection(board,userData:nil,error:&reason)
+        check(reason != nil && board.string(forType:.string)==source,"cancelling a service preserves original")
+        reason=nil
+        host.serviceFixture={d,pb in
+            d.finishLocal()
+            pb.clearContents();pb.setString("原位置已改变",forType:.string)
+            d.replace()
+            self.check(!d.error.isEmpty,"changed service selection rejected")
+            NSApp.abortModal()
+        }
+        host.clarifySelection(board,userData:nil,error:&reason)
+        check(reason != nil && board.string(forType:.string)=="原位置已改变","stale service reply discarded")
     }
 }
 #endif

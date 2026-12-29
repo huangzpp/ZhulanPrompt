@@ -223,7 +223,7 @@ struct ComposeView:View {
                     VStack(spacing:0){
                         if desk.request.kind == .compose {
                             Writer(text:$desk.request.input,placeholder:"把想法写在这里，也可以用系统听写…",font:16,focus:desk.focusKey,action:{desk.local()},escape:{desk.stop()})
-                                .id(desk.current)
+                                .id(desk.editorSession)
                                 .frame(height:desk.quick ? 132 : desk.showFacts ? 122 : min(237,max(145,geo.size.height*0.305)))
                                 .padding(.horizontal,20).padding(.top,20).padding(.bottom,10)
                                 .onChange(of:desk.request.input){_,_ in desk.changedInput()}
@@ -245,7 +245,7 @@ struct ComposeView:View {
                             }
                             Spacer()
                             Drop(icon:"scope",value:$desk.request.scenario,name:"任务场景")
-                                .onChange(of:desk.request.scenario){_,_ in desk.clearAnswers()}
+                                .onChange(of:desk.request.scenario){_,_ in desk.changedInput()}
                             Drop(icon:"dial.low",value:$desk.request.depth,name:"追问程度")
                             Drop(icon:"doc.text",value:$desk.request.output,name:"成稿用途")
                             IconAction("slider.horizontal.3","语气、语言、目标模型",active:options){options.toggle()}
@@ -297,7 +297,7 @@ struct ComposeView:View {
             Divider()
             Caption("这次改哪里")
             Writer(text:$desk.request.correction,placeholder:"哪些地方保留？哪部分需要重做？",font:14,action:{desk.local()}).frame(height:56)
-        }.padding(18).id(desk.current)
+        }.padding(18).id(desk.editorSession)
         .onChange(of:desk.request.previous){_,_ in desk.changedInput()}
         .onChange(of:desk.request.correction){_,_ in desk.changedInput()}
         .onChange(of:desk.request.input){_,_ in desk.changedInput()}

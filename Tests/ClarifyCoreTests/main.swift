@@ -63,6 +63,8 @@ func verifyGuards() throws {
 }
 do {
     switch CommandLine.arguments.dropFirst().first {
+    case "--profile-fixture":profileProbe()
+    case "--isolation":try profileCheck()
     case "--probe":try verifyLive()
     case "--live-guards":try verifyGuards()
     case "--login":try Codex.verifyLogin();print("Verified OpenAI signed binary and ChatGPT login")

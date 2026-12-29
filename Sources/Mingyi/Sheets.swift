@@ -160,7 +160,7 @@ struct HelpView:View {
             }
             Spacer()
             TextAction(copied==phrase ? "已复制":"复制",copied==phrase ? "checkmark":"doc.on.doc",.highlight,small:true){
-                desk.copy(phrase);copied=phrase
+                if desk.copy(phrase){copied=phrase}
             }
         }.padding(12).card(corner:11)
     }

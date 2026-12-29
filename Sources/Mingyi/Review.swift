@@ -47,7 +47,7 @@ struct ReviewView:View {
                         }
                         Writer(text:Binding(get:{desk.result?.body ?? ""},set:{text in desk.result?.body=text}),
                                placeholder:"在这里修改成稿…",font:15)
-                        .id(desk.current)
+                        .id(desk.editorSession)
                     }.padding(.horizontal,17).padding(.top,11).padding(.bottom,15)
                         .card(raised:true)
                 }.frame(maxHeight:.infinity)
@@ -70,8 +70,7 @@ struct ReviewView:View {
                     HStack(spacing:8){
                         if !desk.questions.isEmpty {
                             TextAction(desk.outstanding.isEmpty ? "回改答案" : "还有 \(desk.outstanding.count) 项待确认","bubble.left.and.bubble.right",.highlight,small:true){
-                                desk.isEditingAnswers=desk.outstanding.isEmpty
-                                desk.phase = .ask
+                                desk.beginAnswers()
                             }
                         }
                         if desk.suggestStages {

@@ -47,6 +47,7 @@ final class Desk: ObservableObject {
     @Published var prefs = Preferences()
     @Published var history: [Record] = []
     @Published var current = UUID()
+    @Published var editorSession = UUID()
     @Published var incognito = false
     @Published var star = false
     @Published var questions: [Question] = []
@@ -64,6 +65,8 @@ final class Desk: ObservableObject {
     let quick:Bool
     let store:Library
     private var originalRequest: Request?
+    private var detached = false
+    private var adjustmentBase: (body:String, request:Request)?
     private var draftWork: DispatchWorkItem?
     private var cancelKey:StopSignal?
     private var generation=UUID()
@@ -168,7 +171,7 @@ final class Desk: ObservableObject {
         stop(quiet:true)
         if !skipSave {save()}
         draftWork?.cancel()
-        current=UUID(); result=nil; previousBodies=[]; originalRequest=nil
+        current=UUID();editorSession=UUID();detached=false;adjustmentBase=nil; result=nil; previousBodies=[]; originalRequest=nil
         request=next ?? prefs.blank()
         star=false;questions=[];error="";notice="";phase = .write;modal=nil
         showFacts = !request.facts.isEmpty;isEditingAnswers=false
@@ -177,6 +180,7 @@ final class Desk: ObservableObject {
     func changeKind(_ kind:Kind) {
         guard kind != request.kind else {return}
         request.kind=kind
+        changedInput()
         questions=[];request.decisions=[:];request.skipped=[]
         phase = .write;error="";focusKey=UUID()
     }
@@ -189,6 +193,7 @@ final class Desk: ObservableObject {
         reset(rec.request)
         current=rec.id;star=rec.starred;result=rec.result
         originalRequest=rec.request;previousBodies=rec.drafts;incognito = !prefs.saveHistory || quick
+        if let result,result.model != nil {adjustmentBase=(result.body,rec.request)}
         questions=rec.result?.questions.isEmpty == false ? rec.result!.questions : Rules.questions(request)
         phase=rec.result == nil ? .write : .review
     }
@@ -203,7 +208,11 @@ final class Desk: ObservableObject {
     func changedInput() {
         guard let saved=originalRequest else {return}
         if request.input != saved.input || request.facts != saved.facts || request.scenario != saved.scenario || request.kind != saved.kind || request.previous != saved.previous || request.correction != saved.correction {
-            clearAnswers()
+            if !detached,history.contains(where:{$0.id==current && $0.result != nil}) {
+                current=UUID();star=false;detached=true
+            }
+            adjustmentBase=nil
+            if !questions.isEmpty || !request.decisions.isEmpty || !request.skipped.isEmpty {clearAnswers()}
         }
     }
     func local() {
@@ -224,13 +233,36 @@ final class Desk: ObservableObject {
     }
     func finishLocal() {
         guard request.issue==nil, privacy != .credential else {error=request.issue ?? privacy.message;return}
+        if let prior=adjustmentBase,cloudQuestions {
+            var comparable=request
+            comparable.decisions=prior.request.decisions;comparable.skipped=prior.request.skipped
+            if comparable==prior.request && prior.request.decisions.allSatisfy({ request.decisions[$0.key]==$0.value }) {
+                let additions=questions.compactMap { q -> String? in
+                    guard let a=request.decisions[q.id],a != prior.request.decisions[q.id] else {return nil}
+                    return "- "+q.text+"\n  "+a
+                }
+                if !additions.isEmpty {
+                    let updated=prior.body+"\n\n以下补充以本次确认为准\n"+additions.joined(separator:"\n")
+                    let notes=questions.filter{request.decisions[$0.id]==nil}.map(\.text)
+                    publish(Advice(updated,explanation:"保留精修稿，在本机追加刚确认的条件。",interpretation:result?.interpretation ?? request.input,notes:notes))
+                    return
+                }
+                if request.decisions==prior.request.decisions,var unchanged=result {
+                    unchanged.body=prior.body
+                    publish(unchanged)
+                    return
+                }
+            }
+        }
+        adjustmentBase=nil
         publish(Composer.compose(request,questions:questions))
     }
     func publish(_ advice:Advice) {
         if let previous=result?.body, previous != advice.body,!previous.trim.isEmpty {
             previousBodies=Array((previousBodies+[previous]).suffix(12))
         }
-        originalRequest=request
+        originalRequest=request;detached=false
+        if advice.model != nil {adjustmentBase=(advice.body,request)}
         result=advice;phase = .review;error="";isEditingAnswers=false
         if advice.model != nil {
             questions=questions.filter{request.decisions[$0.id] != nil || request.skipped.contains($0.id)}
@@ -238,6 +270,11 @@ final class Desk: ObservableObject {
         }
         result?.questions=questions
         save()
+    }
+    func beginAnswers() {
+        if let result,result.model != nil,!dirty {adjustmentBase=(result.body,request)}
+        isEditingAnswers=outstanding.isEmpty
+        phase = .ask
     }
     func answer(_ q:Question, _ text:String?) {
         Rules.answer(q,value:text,r:&request,all:questions)
@@ -256,6 +293,7 @@ final class Desk: ObservableObject {
     }
     func previous() {
         if let last=previousBodies.popLast() {
+            adjustmentBase=nil
             result?.body=last
             result?.explanation="已恢复上一版正文。请对照当前原话核对。"
             result?.model=nil;result?.usage=nil;save()
@@ -294,12 +332,12 @@ final class Desk: ObservableObject {
             if !quiet {toast("已停止，本次不覆盖原稿")}
         }
     }
-    func copy(_ text:String) {
-        guard !text.trim.isEmpty else {return}
-        let b=NSPasteboard.general
-        b.clearContents()
-        if b.setString(text,forType:.string) {toast("已复制正文，未发送")}
-        else {error="未能复制，请手动选取正文。"}
+    @discardableResult func copy(_ text:String,board:NSPasteboard = .general)->Bool {
+        guard !text.trim.isEmpty,Privacy.assess(text) != .credential else {return false}
+        board.clearContents()
+        if board.setString(text,forType:.string) {toast("已复制正文，未发送");return true}
+        error="未能复制，请手动选取正文。"
+        return false
     }
     func replace() {
         guard let text=result?.body,usable else {return}

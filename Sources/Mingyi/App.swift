@@ -13,6 +13,29 @@ struct ClarifyApp {
     }
 }
 
+@MainActor private final class WorkspaceWindow:NSWindow {
+    weak var desk:Desk?
+    override func sendEvent(_ event:NSEvent) {
+        if event.type == .keyDown,event.keyCode==53,let desk,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            if desk.loading {desk.stop();return}
+            if desk.modal != nil {desk.modal=nil;return}
+            if desk.quick {close();return}
+            if desk.phase == .ask || desk.phase == .review {desk.phase = .write;return}
+        }
+        super.sendEvent(event)
+    }
+    override func performKeyEquivalent(with event:NSEvent)->Bool {
+        let flags=event.modifierFlags.intersection([.command,.option,.shift,.control])
+        if event.keyCode==36,flags == .command,let desk,desk.phase == .write,desk.modal==nil,!desk.loading,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            desk.local()
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+}
+
 /// Native windows keep the normal workspace and the short-lived selection editor independent.
 @MainActor
 final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
@@ -23,7 +46,9 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     private var status:NSStatusItem?
     private var shortcut:Shortcut?
     private var serviceActive=false
-    private var serviceStart:TimeInterval?
+    #if DEBUG
+    var serviceFixture:((Desk,NSPasteboard)->Void)?
+    #endif
     private var isTesting=false
     private var reopenWhenRegistered=false
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,6 +59,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
             isTesting=true
             let url=URL(fileURLWithPath:args[index+1],isDirectory:true)
             let checks=WindowChecks(base:url,host:self)
+            home=Desk(store:checks.store)
             Task { await checks.run() }
             return
         }
@@ -45,14 +71,14 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         mainWindow=window(for:home)
         home.didSaveSettings={ [weak self] in self?.applySettings() }
         if !smoke {
-            NSApp.servicesProvider=self
             shortcut=Shortcut { [weak self] in self?.openQuick() }
             status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
             status?.button?.image=NSImage(systemSymbolName:"bubble.left.and.text.bubble.right",accessibilityDescription:"明意")
             status?.button?.toolTip="逐岚·明意"
             applySettings()
+            NSApp.servicesProvider=self
         }
-        if !smoke && !args.contains("-NSService") || reopenWhenRegistered {
+        if (!smoke && !args.contains("-NSService")) || reopenWhenRegistered {
             showHome()
         } else if smoke {
             mainWindow.orderBack(nil)
@@ -85,7 +111,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         let frame=NSRect(x:0,y:0,width:isQuick ? 670:1080,height:isQuick ? 495:733)
         var mask:NSWindow.StyleMask=[.titled,.closable,.resizable,.miniaturizable]
         if !isQuick {mask.insert(.fullSizeContentView)}
-        let window=NSWindow(contentRect:frame,styleMask:mask,backing:.buffered,defer:false)
+        let window=WorkspaceWindow(contentRect:frame,styleMask:mask,backing:.buffered,defer:false)
+        window.desk=state
         window.title=isQuick ? "明意 · 快捷整理" : Release.name
         window.titlebarAppearsTransparent=true
         window.titleVisibility = .hidden
@@ -131,9 +158,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         presentQuick()
     }
     private func makeQuick(_ text:String,origin:String)->Desk {
-        let state=Desk(quick:true)
+        let state=Desk(store:home?.store ?? Library(),quick:true)
         state.request=state.prefs.blank(text);state.fromApp=origin
         state.onCloseQuick={ [weak self] in self?.panel?.close() }
+        // Invoking a service or the shortcut on selected text already expresses an intent to
+        // organize it locally. Nothing leaves the Mac and the source is unchanged until confirmation.
+        if !text.trim.isEmpty && state.canSubmit {state.local()}
         quick=state
         panel=window(for:state)
         return state
@@ -146,7 +176,11 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     /// The sending application's Services host owns the selection. We write only to its
     /// service pasteboard and only after the user presses "替换选区".
     @objc func clarifySelection(_ board:NSPasteboard,userData:String?,error:AutoreleasingUnsafeMutablePointer<NSString?>) {
-        guard !isTesting, !serviceActive,panel==nil,
+        var available = !isTesting
+        #if DEBUG
+        available = available || serviceFixture != nil
+        #endif
+        guard available, !serviceActive,panel==nil,
               let raw=board.string(forType:.string) ?? board.string(forType:NSPasteboard.PasteboardType("NSStringPboardType")),
               !raw.trim.isEmpty,raw.count<=16000,Privacy.assess(raw) != .credential else {
             error.pointee="请先结束已有的快捷整理，再选取一段不含口令、少于 16,000 字的文字。";return
@@ -163,7 +197,19 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
             answer=s
             NSApp.stopModal(withCode:.OK)
         }
+        #if DEBUG
+        if let fixture=serviceFixture {
+            // In-process fixture: the board is private and no other application's UI is touched.
+            win.orderBack(nil)
+            let invoke:@MainActor ()->Void={fixture(state,board)}
+            let timer=Timer(timeInterval:0.15,repeats:false){_ in
+                MainActor.assumeIsolated {invoke()}
+            }
+            RunLoop.main.add(timer,forMode:.modalPanel)
+        } else {presentQuick()}
+        #else
         presentQuick()
+        #endif
         let status=NSApp.runModal(for:win)
         serviceActive=false
         state.useService=nil
