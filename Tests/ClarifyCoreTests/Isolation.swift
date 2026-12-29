@@ -40,7 +40,10 @@ func profileCheck() throws {
     try Data("forbidden".utf8).write(to:other)
     try fm.createSymbolicLink(at:work.appendingPathComponent("login"),withDestinationURL:account)
     try fm.createSymbolicLink(at:work.appendingPathComponent("outside"),withDestinationURL:other)
-    let app=URL(fileURLWithPath:CommandLine.arguments[0]).resolvingSymlinksInPath()
+    // Foundation abbreviates /private/tmp to /tmp, while Seatbelt compares the kernel path.
+    guard let resolved=realpath(CommandLine.arguments[0],nil) else {throw ModelProblem.unsafe}
+    defer {free(resolved)}
+    let app=URL(fileURLWithPath:String(cString:resolved))
     let p=Process()
     p.executableURL=URL(fileURLWithPath:"/usr/bin/sandbox-exec")
     p.environment=["HOME":work.path,"PATH":"/usr/bin:/bin","LANG":"en_US.UTF-8","TMPDIR":work.path]
