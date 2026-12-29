@@ -188,6 +188,16 @@ public enum Rules {
     /// For permission choices, ask the person to answer explicitly or leave it open.
     public static func recommendation(_ q: Question) -> String? {
         let items = ([q.text] + q.options).joined(separator: " ")
+        if q.id.hasPrefix("ai.") {
+            // Model choices are untrusted. Batch-select only conventional editorial decisions.
+            guard
+                q.text.matches(
+                    #"读者|受众|谁(?:看|读|阅读)|面向谁|给谁看|语气|文风|篇幅|详略|语言|段落|排版|呈现形式|标题风格|audience|tone|length|writing style"#),
+                !items.matches(
+                    #"数据库|改库|改动|修改|更改|更换|处理原|执行|清理|清除|删|发给|发往|发出|通知|付款|开通|写入|迁移|上传|上架|替换|接管|安装|上线|同步|共享|转账|同意|许可|允许|授权|(?:撤销|取消)限制|免确认|代为|联系|开权限|外传|动手|运行|登录|批准|\b(?:run|change|modify|publish|share|upload|proceed|install|start|approve|grant)\b"#
+                )
+            else { return nil }
+        }
         if q.id.hasPrefix("ai.")
             && items.matches(
                 #"允许|授权|能否.{0,6}(改|发|删|做|写)|操作权限|删除|清空|更改|改动|覆盖|发布|上线|上传|外发|代发|通知所有|付款|付费|购买|预算|下单|跨机|远程|发送|写入|移动|修改原|执行|部署|登录|同步|授权码|交付客户|\b(delete|send|edit|write|pay|authorization|approve|replace|deploy)\b"#

@@ -79,7 +79,14 @@ final class Desk: ObservableObject {
             bodyPrivacy = nil
         }
     }
-    @Published var phase: Screen = .write
+    @Published var phase: Screen = .write {
+        willSet {
+            if phase == .review && newValue == .write && result != nil && !loading && !dirty {
+                // Finish the outgoing edit before a new input can take ownership of the debounce timer.
+                save()
+            }
+        }
+    }
     @Published var modal: Modal?
     @Published var loading = false
     @Published var notice = ""
@@ -107,6 +114,11 @@ final class Desk: ObservableObject {
     private var originalRequest: Request? { didSet { currentSensitive = nil } }
     private var decisionSource: Request?
     private var previousSettings = [DraftContext?]() { didSet { versionsSensitive = nil } }
+    private var previousSupplements = [Supplement?]() { didSet { versionsSensitive = nil } }
+    private var currentSupplement: Supplement? {
+        guard let previousSupplement, let adjustmentBase, !detached else { return nil }
+        return Supplement(base: adjustmentBase.request, text: previousSupplement)
+    }
     var mayDiscardRevision: Bool { dirty && !detached && originalRequest != nil }
     var previousChoicesDiffer: Bool {
         guard let context = previousSettings.last ?? nil else { return !previousBodies.isEmpty }
@@ -189,9 +201,8 @@ final class Desk: ObservableObject {
         rec.starred = star
         rec.drafts = previousBodies
         if !previousSettings.isEmpty { rec.draftContexts = previousSettings }
-        if let previousSupplement, let adjustmentBase, !detached {
-            rec.supplement = Supplement(base: adjustmentBase.request, text: previousSupplement)
-        }
+        rec.supplement = currentSupplement
+        if previousSupplements.contains(where: { $0 != nil }) { rec.draftSupplements = previousSupplements }
         return rec
     }
     func reload() {
@@ -256,13 +267,18 @@ final class Desk: ObservableObject {
         }
         var rec = focusedRecord
         if rec.sensitive { return }
+        let holdPartial = Privacy.unfinishedPrivateField(request.content)
+        if holdPartial && !typing {
+            withdrawProvisional()
+            return
+        }
         if let cached = history.first(where: { $0.id == current }) {
             rec.modified = cached.modified
             if rec == cached && provisional?.id != current { return }
         }
         rec.modified = Date()
         // Do not commit fragments while a user is still composing an unsubmitted request.
-        if typing && rec.result == nil && !rec.starred && phase == .write {
+        if typing && (holdPartial || (rec.result == nil && !rec.starred && phase == .write)) {
             if provisional?.id != current {
                 withdrawProvisional()
                 provisional = (current, history.first { $0.id == current })
@@ -337,6 +353,7 @@ final class Desk: ObservableObject {
         request = next ?? prefs.blank()
         decisionSource = next
         previousSettings = []
+        previousSupplements = []
         star = false
         questions = []
         error = ""
@@ -391,6 +408,11 @@ final class Desk: ObservableObject {
         } else {
             previousSettings = Array(repeating: nil, count: previousBodies.count)
         }
+        if let items = rec.draftSupplements, items.count == previousBodies.count {
+            previousSupplements = items
+        } else {
+            previousSupplements = Array(repeating: nil, count: previousBodies.count)
+        }
         if let result, let source = originalRequest {
             if result.model != nil {
                 adjustmentBase = (result.body, source)
@@ -434,6 +456,7 @@ final class Desk: ObservableObject {
                 }
                 previousBodies = []
                 previousSettings = []
+                previousSupplements = []
                 previousSupplement = nil
                 detached = true
             }
@@ -486,34 +509,34 @@ final class Desk: ObservableObject {
                 if !additions.isEmpty {
                     let supplement = "\n\n以下补充以本次确认为准\n" + additions.joined(separator: "\n")
                     let updated = prior.body + supplement
-                    previousSupplement = supplement
                     let notes = questions.filter { request.decisions[$0.id] == nil }.map(\.text)
                     publish(
                         Advice(
                             updated, explanation: "保留精修稿，在本机追加刚确认的条件。",
-                            interpretation: result?.interpretation ?? request.input, notes: notes))
+                            interpretation: result?.interpretation ?? request.input, notes: notes),
+                        supplement: supplement)
                     return
                 }
                 if request.decisions == prior.request.decisions, var unchanged = result {
                     unchanged.body = prior.body
-                    previousSupplement = nil
                     publish(unchanged)
                     return
                 }
             }
         }
-        adjustmentBase = nil
-        previousSupplement = nil
         publish(Composer.compose(request, questions: questions))
     }
-    func publish(_ advice: Advice) {
+    func publish(_ advice: Advice, supplement: String? = nil) {
         if !detached, let previous = result?.body, previous != advice.body, !previous.trim.isEmpty {
+            previousSupplements = Array((previousSupplements + [currentSupplement]).suffix(12))
             previousBodies = Array((previousBodies + [previous]).suffix(12))
             previousSettings = Array((previousSettings + [originalRequest.map(DraftContext.init)]).suffix(12))
         }
         originalRequest = request
         decisionSource = request
         detached = false
+        previousSupplement = supplement
+        if supplement == nil && advice.model == nil { adjustmentBase = nil }
         if advice.model != nil {
             adjustmentBase = (advice.body, request)
             previousSupplement = nil
@@ -558,6 +581,11 @@ final class Desk: ObservableObject {
         phase = .ask
     }
     func answer(_ q: Question, _ text: String?) {
+        if q.id.hasPrefix("ai."), let text, Integrity.reversesRestriction(request, body: text) {
+            error = "这项选择和本轮限制冲突。请先修改原话或换一个选项。"
+            return
+        }
+        error = ""
         Rules.answer(q, value: text, r: &request, all: questions)
     }
     func recommended() {
@@ -594,6 +622,14 @@ final class Desk: ObservableObject {
             originalRequest = request
             adjustmentBase = nil
             previousSupplement = nil
+            if let added = previousSupplements.popLast() ?? nil {
+                previousSupplement = added.text
+                var base = last
+                if let span = base.range(of: added.text, options: .backwards) { base.removeSubrange(span) }
+                adjustmentBase = (base, added.base.applying(to: request))
+            } else if cloudQuestions && !request.decisions.keys.contains(where: { $0.hasPrefix("ai.") }) {
+                adjustmentBase = (last, request)
+            }
             result?.questions = questions
             result?.notes = []
             result?.interpretation = request.input

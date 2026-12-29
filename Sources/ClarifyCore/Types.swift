@@ -203,6 +203,7 @@ public struct Record: Identifiable, Codable, Equatable {
     /// The last finished draft may belong to earlier choices during a pending revision.
     public var generatedFor: Request?
     public var draftContexts: [DraftContext?]?
+    public var draftSupplements: [Supplement?]?
     public var supplement: Supplement?
     public var starred = false
     public var drafts: [String] = []
@@ -213,8 +214,16 @@ public struct Record: Identifiable, Codable, Equatable {
     public var sensitive: Bool { currentSensitive || versionsSensitive }
     public var versionsSensitive: Bool {
         if draftContexts?.contains(where: { $0?.sensitive == true }) == true { return true }
+        if draftSupplements?.compactMap({ $0 })
+            .contains(where: { $0.base.sensitive || Privacy.assess($0.text) != .normal }) == true
+        {
+            return true
+        }
         var seen = Set<String>()
-        return drafts.contains { !$0.isEmpty && seen.insert($0).inserted && Privacy.assess($0) != .normal }
+        return drafts.contains {
+            !$0.isEmpty && seen.insert($0).inserted
+                && (Privacy.assess($0) != .normal || Privacy.unfinishedPrivateField($0))
+        }
     }
     public var currentSensitive: Bool {
         if supplement?.base.sensitive == true { return true }
@@ -225,6 +234,7 @@ public struct Record: Identifiable, Codable, Equatable {
         }
         texts += Array(request.skipped) + Array(request.decisions.keys)
         if let a = result {
+            if Privacy.unfinishedPrivateField(a.body) { return true }
             texts +=
                 [a.body, a.interpretation, a.explanation] + a.notes
                 + a.questions.flatMap { [$0.text, $0.reason, $0.id, $0.prerequisite ?? ""] + $0.options }
@@ -249,6 +259,10 @@ public enum Privacy: String {
         pattern:
             #"(?:请勿|不要|不准|不许|不允许|禁止|严禁|不能|不可|不得|不必|切勿|勿|别|不)\s*(?:再|自动|将本次内容|把内容|向外|对外|传到|发送到|提交给)?\s*(?:上传|联网|上网|外传|外发|传给模型|传给大模型|发给模型|发到云端|发送到云端|保存到历史|保存历史|留记录|存入历史|记录历史|留存|留痕|保存|写入历史)|(?:仅限|只在|仅在|限于|只限)(?:本地|本机|离线)|(?:本地|本机|离线)处理|不出本地|无痕(?:模式|处理)|do not (?:upload|save|retain|send to the cloud)|local only"#,
         options: .caseInsensitive)
+    private static let noTransfer = try! NSRegularExpression(
+        pattern:
+            #"(?:不得|严禁|禁止|不能|避免|不准|不要|不可|不许|不同意|不允许|切勿|不希望|不应|无需|请勿|不对外|勿|别|不要再|不必|拒绝|不再|别再|不向|不传)[^。；，,;！!？?\n]{0,28}(?:上[传云]|外[发传]|发往|联网|上网|传到|传给|同步到|传至|发至|提供给|交给|(?:发|传|送|提交|提供|同步|交|交由)[^。；，,;！!？?\n]{0,10}(?:模型|第三方|云|外部|平台|ai\b|服务器|网络)|(?:记|存|写|留|保存|加入|进|添加)[^。；，,;！!？?\n]{0,8}(?:历史|记录|磁盘|硬盘|日志|档案|记忆)|落盘|留存|留痕|保存)|(?:不要|别|不|免)(?:记|存|写|留)(?:到|入|进)?(?:本地)?(?:历史|记录|日志)|(?:do not|don't|never|must not|no)\s+(?:[a-z-]+\s+){0,3}(?:send|upload|store|log|retain|transmit|share|save|forward|sync|record)\b"#,
+        options: .caseInsensitive)
     private static let localTerms = try! NSRegularExpression(
         pattern: [
             "保密", "客户名单", "内部资料", "公司内部", "不得外传", "内部文件", "不外传", "仅限内部", "底价", "商业机密", "内部配方", "未公开配方", "身份证", "内部报价",
@@ -263,6 +277,13 @@ public enum Privacy: String {
     // Existence only. The last character before @ is enough for the original unanchored test.
     private static let email = try! NSRegularExpression(
         pattern: #"[\w.+-]@[\w.-]+\.\w{2,}"#, options: .caseInsensitive)
+    /// Stop retaining edits as soon as an address, phone or credential assignment is underway.
+    public static func unfinishedPrivateField(_ text: String) -> Bool {
+        if text.utf8.contains(64) && text.matches(#"[\w.+-]@[\w.-]*(?:\s|$|[，。；、])"#) { return true }
+        return text.matches(
+            #"(?:手机|联系电话|电话|身份证号|验证[码碼])\s*[：:=]?\s*[\d -]{2,}[\s]*$|(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|密钥|验证码)\s*[:：=]\s*["']?\s*$"#
+        )
+    }
     public static func assess(_ s: String) -> Self {
         guard !s.isEmpty else { return .normal }
         let len = s.utf16.count
@@ -270,7 +291,7 @@ public enum Privacy: String {
         let bounds = NSRange(location: 0, length: len)
         func hit(_ re: NSRegularExpression) -> Bool { re.firstMatch(in: text, range: bounds) != nil }
         if hit(credentials) || hit(secrets) { return .credential }
-        if hit(restrictions) || hit(localTerms) { return .internalData }
+        if hit(restrictions) || hit(localTerms) || hit(noTransfer) { return .internalData }
         if s.utf8.contains(64) && hit(email) { return .internalData }
         if s.rangeOfCharacter(from: .decimalDigits) != nil && hit(numbered) { return .internalData }
         return .normal

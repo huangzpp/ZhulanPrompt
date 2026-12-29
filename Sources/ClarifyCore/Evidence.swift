@@ -31,10 +31,17 @@ public enum Evidence {
         #"保存|写入|落库|入库"#, #"扣款"#, #"付款|支付"#,
     ]
     private static let numeral = #"[0-9零〇一两二三四五六七八九十百千]+"#
-    private static func counts(_ text: String, category: String) -> Set<String> {
-        let expression =
+    private struct Count {
+        var subject: String
+        var value: String
+    }
+    private static func counts(_ text: String, category: String) -> [Count] {
+        var expression =
             "(?:" + category + ")" + #"(?:过|了|到|有|共|总计|累计|总共|大约|终|计|为|仅|约|近|只|成功|失败|次数|数|[：: ]){0,6}("# + numeral
             + #")\s*次"#
+        // Include the inverse word order ("两次崩溃") as well as "崩溃两次".
+        let inverse = category == categories[0] ? category + "|故障|异常|错误|中断" : category
+        expression += #"|(?:一共有|总共有|共有|有|共计|累计)?("# + numeral + #")\s*次(?:的)?(?:系统|服务|应用|程序)?(?:"# + inverse + ")"
         guard let re = try? NSRegularExpression(pattern: expression) else { return [] }
         let source = text as NSString
         let results = re.matches(in: text, range: NSRange(location: 0, length: source.length))
@@ -42,7 +49,7 @@ public enum Evidence {
             "零": "0", "〇": "0", "一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7",
             "八": "8", "九": "9", "十": "10",
         ]
-        var values = Set<String>()
+        var values = [Count]()
         for item in results {
             let offset = item.range.location
             let around = source.substring(with: NSRange(location: max(0, offset - 14), length: min(14, offset)))
@@ -56,8 +63,15 @@ public enum Evidence {
             {
                 continue
             }
-            let n = source.substring(with: item.range(at: 1))
-            values.insert(map[n] ?? n)
+            let n = source.substring(with: item.range(at: item.range(at: 1).location == NSNotFound ? 2 : 1))
+            let tail = around.components(separatedBy: CharacterSet(charactersIn: "，,。；;！\n、")).last ?? ""
+            let subject =
+                tail.replacingOccurrences(
+                    of: #"^(?:已知|其中|日志显示|记录显示|可见|目前|已确认|而|和|另|据)|(?:一共|共计|共|曾|已|累计|总计|总共|发生过|出现过|曾经|仅)$"#, with: "",
+                    options: .regularExpression
+                )
+                .trim
+            values.append(Count(subject: subject, value: map[n] ?? n))
         }
         return values
     }
@@ -67,7 +81,17 @@ public enum Evidence {
             .joined(separator: "\n")
         for category in categories {
             let proposed = counts(body, category: category)
-            if !proposed.isEmpty && !proposed.isSubset(of: counts(source, category: category)) { return true }
+            guard !proposed.isEmpty else { continue }
+            let stated = counts(source, category: category)
+            for event in proposed {
+                let same = stated.filter {
+                    !event.subject.isEmpty && !$0.subject.isEmpty
+                        && (event.subject.hasSuffix($0.subject) || $0.subject.hasSuffix(event.subject))
+                }
+                let candidates = same.isEmpty ? stated : same
+                if !candidates.contains(where: { $0.value == event.value }) { return true }
+                if same.isEmpty && Set(stated.map(\.value)).count > 1 { return true }
+            }
         }
         return false
     }

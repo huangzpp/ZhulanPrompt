@@ -9,7 +9,7 @@ public enum Integrity {
         #"发布|部署|上线"#,
         #"外发|发送给|上传|转发给|通知全组"#,
         #"付款|下单|购买|付费开通"#,
-        #"写入|改写原件|改动原件|覆盖|替换原件|修改(?:代码|数据库|原件|原文件)"#,
+        #"写入|改写原件|改动原件|覆盖|替换原件|改库|(?:修改|改动|更改|更新|改)(?:代码|数据库|原件|原文件|源文件|表结构)"#,
         #"delete|erase|remove (?:the )?files?"#,
         #"send (?:it|this|the) to|publish|deploy|upload|pay for"#,
     ]
@@ -22,13 +22,13 @@ public enum Integrity {
         guard body != r.input || r.kind == .repair || !r.facts.isEmpty || !r.decisions.isEmpty else { return false }
         for actions in protectedActions {
             let deny =
-                #"(?:不允许|不要|不准|禁止|不得|不能|暂时不|暂不|别|勿|不|do not |don't |never )\s*(?:再|直接|擅自|自动|实际|代为|进行|去|随意|立即|先|任何)?\s*(?:"#
+                #"(?:不允许|不要|不准|禁止|不得|不能|暂时不|暂不|别|勿|不|do not |don't |never |must not )\s*(?:把|将|再|直接|擅自|自动|实际|代为|进行|去|随意|立即|先|任何|进行|动手|对|给)?[^，。；,;！!\n]{0,16}(?:"#
                 + actions + ")"
             guard source.matches(deny) else { continue }
             let allow =
-                #"(?:^|[。，,；;！\n!]\s*)(?:请|务必|立即|先|再|然后|接着|随后|现在|直接|自动|立刻|马上|允许|可以|you may |please |go ahead and |now )?\s*(?:直接|自动|立即|立即执行|先|实际|代为|替我|帮我)?\s*(?:"#
+                #"(?:^|[。：:，,；;！\n!]\s*|(?:之后|以后|完毕|完成|通过|成功|结束|确认|审核|批准|核对|验证|检查|备份|查完|查清|验收|对比|收到|比对|处理|做完|同意|复核|审查|整理|获批|对齐|定位|诊断|检查完|校验|签字|确认无误|执行完)(?:过|完|好|完成|无误)?(?:之后|以后|后|时|就|再|便)|\b(?:then|next|now|afterwards) )\s*(?:请|务必|必须|立即|先|再|然后|就|可|并|将|接着|随后|现在|直接|自动|立刻|马上|允许|可以|执行|即可|you may |please |go ahead and |now ){0,3}\s*(?:直接|自动|立即|立即执行|先|实际|代为|替我|帮我|把[^。；,;，！!\n]{1,15})?\s*(?:"#
                 + actions + ")"
-            if body.matches(allow) && !source.matches(allow) { return true }
+            if body.matches(allow) { return true }
         }
         return false
     }
