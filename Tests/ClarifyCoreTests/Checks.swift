@@ -1,0 +1,128 @@
+import Foundation
+import ClarifyCore
+func runChecks() throws {
+    var n=0, failed=0
+    func verify(_ ok:Bool,_ message:String) {
+        n+=1
+        if !ok {failed+=1;print("FAIL",message)}
+    }
+    let examples:[(String,Scenario)] = [
+        ("调试 Swift 代码，修复启动闪退",.software),
+        ("对比 DSC 样品峰值变化，能否证明某组最优？",.science),
+        ("调研竞品和市场，判断新品是否立项",.innovation),
+        ("把这周的工作整理成周报。新版已做完，测试发现两个问题，周五还要和设计组确认细节。",.office),
+        ("把 M1 上的项目交接给 M5 继续开发，先列交接包清单",.handoff),
+        ("制定一个带家人周末旅行的行程",.life)]
+    for (text,scenario) in examples {
+        verify(Rules.classify(text)==scenario,"classification "+scenario.rawValue)
+    }
+    let short=["把“下周见”翻译成英文，只输出译文。","什么是数据字典？","只回复收到","12+8","用一句话解释什么是梯度。","把“预览”翻译成英文。"]
+    for line in short {
+        let r=Request(line)
+        verify(Composer.compose(r).body==line && Rules.questions(r).isEmpty,"clear input "+line)
+    }
+    var r=Request("把这批外盘文件整理一下，看看有没有缺的。")
+    let q=Rules.questions(r)
+    verify(q.first?.id=="fileScope","ambiguity identified")
+    verify(Composer.compose(r).body.contains("仍需确认"),"draft unsettled")
+    if let item=q.first {Rules.answer(item,value:item.options.first,r:&r,all:q)}
+    let a=Composer.compose(r)
+    verify(a.body.contains("保留原件") && !a.body.contains("仍需确认"),"read-only decision")
+    verify(!a.body.contains(a.explanation),"only the prompt is copied")
+    for type in Output.allCases {
+        r.output=type
+        let text=Composer.compose(r).body
+        verify(text.contains(r.input) && text.contains("保留原件"),type.rawValue+" preserves scope")
+        if type == .stages {verify(text.components(separatedBy:"验收与接续").count==4,"three connected segments")}
+    }
+    r=Request("工作台打开有点慢，帮我优化一下")
+    r.depth = .grill
+    let qs=Rules.questions(r)
+    let frontier=Rules.pending(r,in:qs)
+    verify(frontier.allSatisfy{$0.prerequisite==nil},"dependent questions wait")
+    for item in qs {Rules.answer(item,value:item.options.first,r:&r,all:qs)}
+    verify(Rules.pending(r,in:qs).isEmpty,"complete interview")
+    if let head=qs.first {
+        let before=r.decisions
+        Rules.answer(head,value:head.options.first,r:&r,all:qs)
+        verify(r.decisions==before,"unchanged answer keeps dependencies")
+        Rules.answer(head,value:"需要补充触发方式",r:&r,all:qs)
+        verify(r.decisions["check"]==nil && r.decisions["challenge"]==nil && r.decisions["change"]==before["change"],"only transitive dependents reset")
+        Rules.answer(head,value:nil,r:&r,all:qs)
+        verify(r.skipped.contains(head.id) && r.decisions[head.id]==nil,"skip is not an approval")
+    }
+    r.depth = .fast
+    verify(Rules.questions(r).isEmpty,"fast path")
+    r=Request("帮我证明 2% 最优")
+    verify(Rules.questions(r).first?.id=="evidence","challenge premature conclusion")
+    r=Request("只排查为什么卡顿，别动代码，先出诊断方案。")
+    verify(!Rules.questions(r).contains{$0.id=="change"} && Composer.compose(r).body.contains("别动代码"),"diagnosis stop point")
+    r.kind = .repair
+    verify(!r.valid,"require repair fields")
+    r.previous="已有三组记录，建议直接发布"
+    r.correction="保留三组记录，给我只读诊断结果。"
+    let repair=Composer.compose(r)
+    verify(repair.body.contains(r.correction) && repair.body.contains("仅作对照") && !repair.body.contains(repair.explanation),"repair")
+    verify(Depth.allCases.count==4 && Scenario.allCases.count==7,"enumerated modes")
+    r=Request("按要求起草周报")
+    r.facts="背景MARK-f"
+    r.guidance="偏好MARK-g"
+    r.decisions["audience"]="选择MARK-a"
+    let redacted=Submission(r,questions:[],material:false,preference:false,decisions:false)
+    verify(redacted.message != nil && !(redacted.message ?? "").contains("MARK-") && !redacted.preview.contains("MARK-"),"omitted content not transmitted")
+    let all=Submission(r,questions:[])
+    verify(["MARK-f","MARK-g","MARK-a"].allSatisfy{all.message?.contains($0)==true && all.preview.contains($0)},"included material shown")
+    verify(Submission(Request("密码=example_1234"),questions:[]).message==nil,"credential rejected")
+    verify(Submission(Request("这份资料仅限内部，不要上传"),questions:[]).message==nil,"sensitive input stays local")
+    verify(!Codex.authentic(URL(fileURLWithPath:"/bin/echo")),"reject non-Codex binary")
+    verify(Privacy.assess("me@example.net") == .internalData,"email protected")
+    verify(Privacy.assess("联系 13800000000") == .internalData,"phone protected")
+    verify(Privacy.assess("token 容量有多大？") == .normal,"benign discussion")
+    verify(Privacy.assess("-----BEGIN PRIVATE KEY-----") == .credential,"key block")
+    r=Request("一般性问题")
+    r.previous="密钥=synthetic_demo"
+    verify(Record(r).sensitive,"hidden repair field protected")
+    let data=#"{"body":"仅核对现有材料","why":"保留边界","intent":"核对材料","cautions":[],"questions":[{"ask":"这次做到哪里？","reason":"避免误操作","options":["只看","先给清单"]}]}"#
+    let decoded=try ModelWriter.decode(data,for:r)
+    verify(decoded.body=="仅核对现有材料" && decoded.questions.count==1,"model wire format")
+    do{_=try ModelWriter.decode("{}",for:r);verify(false,"reject empty response")}catch ModelProblem.invalid{verify(true,"reject empty response")}
+    var long=Request(String(repeating:"示",count:16010))
+    verify(long.issue != nil,"limit long input")
+    long.input=""
+    verify(!long.valid,"require actual input")
+    let root=FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("MingyiChecks-"+UUID().uuidString,isDirectory:true)
+    let fm=FileManager.default
+    defer {try? fm.removeItem(at:root)}
+    let library=Library(root:root)
+    var p=Preferences()
+    p.target = .codex;p.appearance = .dark
+    try library.save(p)
+    let loadPrefs=try library.loadPreferences()
+    verify(p==loadPrefs,"settings roundtrip")
+    var saved=Record(Request("准备交接"),Advice("本轮指令",explanation:"不跟正文",interpretation:"目标"))
+    saved.drafts=["早期版本"]
+    saved.starred=true
+    try library.save(saved,privateMode:false)
+    let (records,bad)=try Library(root:root).load()
+    verify(records.first==saved && records.count==1 && bad==0,"saved draft favorite restored")
+    let file=root.appendingPathComponent("Records/"+saved.id.uuidString+".json")
+    let mode=try fm.attributesOfItem(atPath:file.path)[.posixPermissions] as? NSNumber
+    verify(mode?.intValue==0o600,"local file permissions")
+    let privateLine="无痕测试-"+UUID().uuidString
+    let hidden=Record(Request(privateLine))
+    try library.save(hidden,privateMode:true)
+    let reload=try library.load()
+    verify(reload.0==records,"private record skipped")
+    do {try library.save(Record(Request("内部资料")),privateMode:false);verify(false,"blocked internal save")}catch LibraryIssue.protected {verify(true,"blocked internal save")}
+    let damaged=root.appendingPathComponent("Records/"+UUID().uuidString+".json")
+    try Data("bad-json".utf8).write(to:damaged)
+    let other=root.appendingPathComponent("Records/"+UUID().uuidString+".json")
+    try fm.createSymbolicLink(at:other,withDestinationURL:file)
+    let remaining=try library.load()
+    verify(remaining.0==records && remaining.1==2 && fm.fileExists(atPath:damaged.path),"isolate corrupt and symlink items")
+    let handoff=Export.handoff(saved)
+    verify(handoff.contains("本轮指令") && !handoff.contains("不跟正文") && !handoff.contains("早期版本") && !handoff.contains("准备交接"),"handoff minimal")
+    verify(Export.handoff(saved,includeInput:true).contains(saved.request.input),"explicit input inclusion")
+    print("Offline core checks: \(n-failed) passed, \(failed) failed")
+    if failed>0 {exit(1)}
+}

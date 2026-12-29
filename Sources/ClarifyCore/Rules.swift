@@ -3,6 +3,13 @@ import Foundation
 /// Deterministic, on-device checks. A suggestion only becomes part of the user's goal after selection.
 public enum Rules {
     public static func classify(_ text: String) -> Scenario {
+        // An explicit deliverable beats background nouns, such as “测试” inside a weekly report.
+        let lead = String(text.prefix(200))
+        if lead.matches(#"(?:整理成|写成|拟|出一份|生成|写|准备|发|做|润色|改成|汇总成|起草).{0,12}(?:周报|月报|会议纪要|汇报|邮件|通知|简报|演示文稿|发言稿|邀请函)|^(?:周报|月报|会议纪要|邮件草稿)"#) {return .office}
+        if lead.matches(#"(?i)交接(?:包|说明|文档|材料|指令)|接手(?:说明|人)|(?:换到|迁到|迁移|移到|转移到|交给).{0,15}(?:M[1-9]|机器|同事|智能体|继续开发|接着做)|(?:外盘|目录|文件夹|备份).{0,12}(?:清理|去重|归档|整理|核对|缺|同步|重复)"#) {return .handoff}
+        if lead.hasAny(["本轮只诊断","启动慢","打开有点慢","界面卡","复现步骤","运行报错","工作台打开","崩溃","闪退"]) {return .software}
+        if lead.hasAny(["是否立项","新品机会","竞品分析","竞品调研","市场调研"]) {return .innovation}
+        if lead.hasAny(["最优","对照组","因果关系","实验分析","开题","样品差异"]) {return .science}
         let vocabulary: [(Scenario,[String])] = [
             (.handoff, ["交接","接手","继续开发","迁移","移交","同步","定时","自动化","智能体","资料整理","整理资料","清理","外盘","工作流","回传","归档","交给","去重","备份","迁到","agent","rsync"]),
             (.software, ["程序","软件","性能","报错","卡顿","开发","网页","页面","界面","功能","打开慢","很慢","代码","数据库","耗时","闪退","崩溃","提速","网站","平台","重构","bug","debug","macos","swift","app","api","登录","浏览器"]),
@@ -59,7 +66,7 @@ public enum Rules {
                 add("study","最想从这份材料中知道什么？",["提炼可靠结论与局限","比较差异并列出可能的解释","为下一步验证提出建议"],"先分清观察、解释和验证。")
             }
         case .office:
-            if !s.hasAny(["上级","领导","同事","组内","团队","内部","客户","消费者","总监","经理","老板","主管","家长","部门","全员","员工","供应商","老板","收件人","对外","同学","给我","评委","董事","读者"]) &&
+            if !s.hasAny(["上级","领导","同事","组内","团队","内部","客户","消费者","总监","经理","老板","主管","家长","部门","全员","员工","供应商","老板","收件人","对外","同学","给我本人","我自己看","评委","董事","读者"]) &&
                 s.hasAny(["周报","报告","汇报","演示","通知","发言","ppt","邮件","月报","总结"]) {
                 add("audience","这份内容主要给谁看？",["内部同事，方便跟进","负责人，方便做决定","外部读者，去掉内部细节"],"受众会决定信息密度和能公开的范围。")
             }
@@ -99,6 +106,9 @@ public enum Rules {
         }
     }
     public static func answer(_ q: Question, value: String?, r: inout Request, all: [Question]) {
+        let trimmed = value?.trim ?? ""
+        if !trimmed.isEmpty && r.decisions[q.id]==trimmed {return}
+        if trimmed.isEmpty && r.skipped.contains(q.id) {return}
         var ids = Set([q.id])
         for _ in 0..<all.count {
             for followup in all where ids.contains(followup.prerequisite ?? "") { ids.insert(followup.id) }

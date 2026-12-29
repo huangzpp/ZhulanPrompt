@@ -88,12 +88,18 @@ public struct Question: Sendable, Identifiable, Equatable, Codable {
         self.id = id; self.text = text; self.options = options; self.reason = reason; self.prerequisite = prerequisite
     }
 }
+public struct Usage: Sendable, Codable, Equatable {
+    public let input: Int
+    public let output: Int
+    public init(_ input: Int, _ output: Int) { self.input=input; self.output=output }
+}
 public struct Advice: Sendable, Codable, Equatable {
     public var body: String
     public var explanation: String
     public var interpretation: String
     public var notes: [String]
     public var model: String?
+    public var usage: Usage?
     public var questions: [Question] = []
     public init(_ body: String, explanation: String, interpretation: String, notes: [String] = [], model: String? = nil, questions: [Question] = []) {
         self.body = body; self.explanation = explanation; self.interpretation = interpretation; self.notes = notes
@@ -109,7 +115,8 @@ public struct Record: Identifiable, Codable, Equatable {
     public var drafts: [String] = []
     public init(_ r: Request, _ a: Advice? = nil) { request = r; result = a }
     public var sensitive: Bool {
-        var texts = [request.content] + drafts
+        var texts = [request.content, request.previous, request.correction] + drafts
+        texts += Array(request.skipped) + Array(request.decisions.keys)
         if let a = result {
             texts += [a.body, a.interpretation, a.explanation] + a.notes + a.questions.flatMap{[$0.text, $0.reason] + $0.options}
         }

@@ -1,11 +1,12 @@
 import Foundation
 import Darwin
+import Security
 
 public enum ModelProblem: Error, LocalizedError {
-    case unavailable, login, unsafe, timedOut, cancelled, failed, invalid, overlimit, toolAttempt, privacy, tooLong
+    case unavailable, login, unsafe, timedOut, cancelled, failed, invalid, overlimit, toolAttempt, privacy, unsafeReply, tooLong
     public var errorDescription: String? {
         switch self {
-        case .unavailable: return "找不到受支持的 Codex 原生程序，可继续使用本机整理。"
+        case .unavailable: return "找不到签名验证通过的 Codex 原生程序，可继续使用本机整理。"
         case .login: return "未核验到可用的 ChatGPT 登录。请在终端检查 codex login status，或继续本机整理。"
         case .unsafe: return "无法建立独立的调用环境。本次已停止，未降级为普通命令执行。"
         case .timedOut: return "这次生成超时了，原文已保留。可以稍后重试。"
@@ -15,6 +16,7 @@ public enum ModelProblem: Error, LocalizedError {
         case .overlimit: return "Codex 当前额度不足或请求过于频繁。未切换到收费接口。"
         case .toolAttempt: return "本次输出包含工具操作，已丢弃。明意只接受文本结果。"
         case .privacy: return "材料可能含敏感信息，请先移除。未发送。"
+        case .unsafeReply: return "模型回复可能包含敏感信息，结果已丢弃。"
         case .tooLong: return "内容过长，请删减后重试。"
         }
     }
@@ -37,6 +39,17 @@ public struct ModelResponse {
 public enum Codex {
     public static let model = "gpt-6.1-terra"
     public static let cliVersionTested = "0.180.0"
+    /// Require the signed OpenAI CLI before allowing it to use its existing login.
+    public static func authentic(_ url:URL) -> Bool {
+        var code: SecStaticCode?
+        var identity: SecRequirement?
+        let policy = #"anchor apple generic and identifier "codex" and certificate leaf[subject.OU] = "2DC432GLL2""#
+        let flags=SecCSFlags(rawValue:0)
+        guard SecStaticCodeCreateWithPath(url as CFURL,flags,&code)==errSecSuccess,
+              let code,SecRequirementCreateWithString(policy as CFString,flags,&identity)==errSecSuccess,
+              let identity else {return false}
+        return SecStaticCodeCheckValidity(code,flags,identity)==errSecSuccess
+    }
     public static var executable: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var candidates = [home.appendingPathComponent(".local/node/bin/codex"), home.appendingPathComponent(".local/bin/codex"),URL(fileURLWithPath:"/opt/homebrew/bin/codex"),URL(fileURLWithPath:"/usr/local/bin/codex"), URL(fileURLWithPath:"/Applications/Codex.app/Contents/Resources/codex")]
@@ -55,7 +68,7 @@ public enum Codex {
                   let h = try? FileHandle(forReadingFrom:url) else {return false}
             defer {try? h.close()}
             let sig = (try? h.read(upToCount:4)) ?? Data()
-            return [[0xcf,0xfa,0xed,0xfe],[0xca,0xfe,0xba,0xbe],[0xca,0xfe,0xba,0xbf]].contains([UInt8](sig))
+            return [[0xcf,0xfa,0xed,0xfe],[0xca,0xfe,0xba,0xbe],[0xca,0xfe,0xba,0xbf]].contains([UInt8](sig)) && authentic(url)
         }
     }
 
