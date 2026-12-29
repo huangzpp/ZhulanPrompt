@@ -67,8 +67,18 @@ enum Sample: String, CaseIterable, Identifiable {
 }
 @MainActor
 final class Desk: ObservableObject {
-    @Published var request = Request()
-    @Published var result: Advice?
+    @Published var request = Request() {
+        didSet {
+            requestPrivacy = nil
+            currentSensitive = nil
+        }
+    }
+    @Published var result: Advice? {
+        didSet {
+            currentSensitive = nil
+            bodyPrivacy = nil
+        }
+    }
     @Published var phase: Screen = .write
     @Published var modal: Modal?
     @Published var loading = false
@@ -81,7 +91,7 @@ final class Desk: ObservableObject {
     @Published var incognito = false
     @Published var star = false
     @Published var questions: [Question] = []
-    @Published var previousBodies: [String] = []
+    @Published var previousBodies: [String] = [] { didSet { versionsSensitive = nil } }
     @Published var collapsed = false
     @Published var fromApp = ""
     @Published var showFacts = false
@@ -94,18 +104,18 @@ final class Desk: ObservableObject {
     var didSaveSettings: (() -> Void)?
     let quick: Bool
     let store: Library
-    private var originalRequest: Request?
+    private var originalRequest: Request? { didSet { currentSensitive = nil } }
     private var decisionSource: Request?
-    private var previousSettings = [DraftContext?]()
+    private var previousSettings = [DraftContext?]() { didSet { versionsSensitive = nil } }
     var mayDiscardRevision: Bool { dirty && !detached && originalRequest != nil }
     var previousChoicesDiffer: Bool {
         guard let context = previousSettings.last ?? nil else { return !previousBodies.isEmpty }
         return context.decisions != request.decisions || context.skipped != request.skipped
     }
-    private var previousSupplement: String?
-    private var detached = false
+    private var previousSupplement: String? { didSet { currentSensitive = nil } }
+    private var detached = false { didSet { currentSensitive = nil } }
     private var provisional: (id: UUID, prior: Record?)?
-    private var adjustmentBase: (body: String, request: Request)?
+    private var adjustmentBase: (body: String, request: Request)? { didSet { currentSensitive = nil } }
     private var draftWork: DispatchWorkItem?
     private var cancelKey: StopSignal?
     private var generation = UUID()
@@ -126,8 +136,25 @@ final class Desk: ObservableObject {
         case .dark: return .dark
         }
     }
-    var privacy: Privacy { Privacy.assess(request.content) }
-    var privateNow: Bool { incognito || quick || !prefs.saveHistory || focusedRecord.sensitive }
+    // Cache only verdicts for repeated UI reads. Saving and sending independently
+    // screen the complete data again, with no reliance on the view's cache.
+    private var requestPrivacy: Privacy?
+    private var bodyPrivacy: Privacy?
+    private var currentSensitive: Bool?
+    private var versionsSensitive: Bool?
+    var privacy: Privacy {
+        if let requestPrivacy { return requestPrivacy }
+        let level = Privacy.assess(request.content)
+        requestPrivacy = level
+        return level
+    }
+    var privateNow: Bool {
+        if incognito || quick || !prefs.saveHistory { return true }
+        if currentSensitive == nil { currentSensitive = focusedRecord.currentSensitive }
+        if currentSensitive == true { return true }
+        if versionsSensitive == nil { versionsSensitive = focusedRecord.versionsSensitive }
+        return versionsSensitive != false
+    }
     var dirty: Bool { result != nil && (detached || originalRequest != request) }
     var cloudQuestions: Bool { questions.contains { $0.id.hasPrefix("ai.") } }
     var suggestStages: Bool {
@@ -151,8 +178,9 @@ final class Desk: ObservableObject {
     }
     var canSubmit: Bool { request.valid && !loading && privacy != .credential }
     var usable: Bool {
-        !(result?.body.trim.isEmpty ?? true) && !loading && !dirty
-            && Privacy.assess(result?.body ?? "") != .credential
+        guard let text = result?.body, !text.trim.isEmpty, !loading, !dirty else { return false }
+        if bodyPrivacy == nil { bodyPrivacy = Privacy.assess(text) }
+        return bodyPrivacy != .credential
     }
     var focusedRecord: Record {
         var rec = Record(request, detached ? nil : result)

@@ -59,8 +59,9 @@ public enum Rules {
                 ]
             ),
         ]
+        let data = Data(text.lowercased().utf8)
         let scored = vocabulary.map { (cat, terms) in
-            (cat, terms.reduce(0) { $0 + (text.localizedCaseInsensitiveContains($1) ? (2 + min($1.count, 4)) : 0) })
+            (cat, terms.reduce(0) { $0 + (data.range(of: Data($1.utf8)) != nil ? (2 + min($1.count, 4)) : 0) })
         }
         let best = scored.max { $0.1 < $1.1 }
         return (best?.1 ?? 0) == 0 ? .life : (best?.0 ?? .life)

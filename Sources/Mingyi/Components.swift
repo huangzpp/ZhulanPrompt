@@ -200,7 +200,8 @@ private final class WritingView: NSTextView {
     var onSubmit: (() -> Void)?
     var onEscape: (() -> Void)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.keyCode == 36, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        if event.keyCode == 36, !hasMarkedText(),
+            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
             let onSubmit
         {
             onSubmit()

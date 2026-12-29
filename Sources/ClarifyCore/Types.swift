@@ -105,7 +105,11 @@ public struct Request: Sendable, Equatable, Codable {
 }
 extension String {
     public var trim: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    public func hasAny(_ terms: [String]) -> Bool { terms.contains { localizedCaseInsensitiveContains($0) } }
+    public func hasAny(_ terms: [String]) -> Bool {
+        if utf8.count < 360 { return terms.contains { localizedCaseInsensitiveContains($0) } }
+        let data = Data(lowercased().utf8)
+        return terms.contains { data.range(of: Data($0.lowercased().utf8)) != nil }
+    }
     public func matches(_ pattern: String) -> Bool {
         range(of: pattern, options: [.caseInsensitive, .regularExpression]) != nil
     }
@@ -206,11 +210,15 @@ public struct Record: Identifiable, Codable, Equatable {
         request = r
         result = a
     }
-    public var sensitive: Bool {
-        if draftContexts?.contains(where: { $0?.sensitive == true }) == true || supplement?.base.sensitive == true {
-            return true
-        }
-        var texts = [request.content, request.previous, request.correction] + drafts
+    public var sensitive: Bool { currentSensitive || versionsSensitive }
+    public var versionsSensitive: Bool {
+        if draftContexts?.contains(where: { $0?.sensitive == true }) == true { return true }
+        var seen = Set<String>()
+        return drafts.contains { !$0.isEmpty && seen.insert($0).inserted && Privacy.assess($0) != .normal }
+    }
+    public var currentSensitive: Bool {
+        if supplement?.base.sensitive == true { return true }
+        var texts = [request.content, request.previous, request.correction]
         if let supplement { texts.append(supplement.text) }
         if let old = generatedFor {
             texts += [old.content, old.previous, old.correction] + Array(old.skipped) + Array(old.decisions.keys)
@@ -219,40 +227,52 @@ public struct Record: Identifiable, Codable, Equatable {
         if let a = result {
             texts +=
                 [a.body, a.interpretation, a.explanation] + a.notes
-                + a.questions.flatMap { [$0.text, $0.reason] + $0.options }
+                + a.questions.flatMap { [$0.text, $0.reason, $0.id, $0.prerequisite ?? ""] + $0.options }
         }
-        return texts.contains { Privacy.assess($0) != .normal }
+        var seen = Set<String>()
+        return texts.contains { !$0.isEmpty && seen.insert($0).inserted && Privacy.assess($0) != .normal }
     }
 }
 public enum Privacy: String {
     case normal, internalData, credential
-    public static func assess(_ s: String) -> Self {
-        if s.matches(
-            #"(?i)(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|秘钥|密钥|验证码)["']?\s*[:：=]\s*["']?[^,\s"'}]+|(?:^|\s)(?:AKIA|ASIA)[A-Z0-9]{16}\b"#
-        ) {
-            return .credential
-        }
-        if s.matches(
-            #"(?:-----BEGIN (?:[A-Z]+ )?PRIVATE KEY|(?:sk|ghp|gho|xox[baprs]|github_pat)[_-][a-z0-9_-]{10,}|(?:password|secret|access[_ -]?token|api[_ -]?key|authorization|口令|密码|密钥|验证码)\s*(?:[：:=]|为|是)\s*\S+|bearer\s+\S{8,}|https?://[^/\s:]+:[^/\s]+@)"#
-        ) {
-            return .credential
-        }
-        if s.matches(
-            #"(?:请勿|不要|不准|不许|不允许|禁止|严禁|不能|不可|不得|不必|切勿|勿|别|不)\s*(?:再|自动|将本次内容|把内容|向外|对外|传到|发送到|提交给)?\s*(?:上传|联网|上网|外传|外发|传给模型|传给大模型|发给模型|发到云端|发送到云端|保存到历史|保存历史|留记录|存入历史|记录历史|留存|留痕|保存|写入历史)|(?:仅限|只在|仅在|限于|只限)(?:本地|本机|离线)|(?:本地|本机|离线)处理|不出本地|无痕(?:模式|处理)|do not (?:upload|save|retain|send to the cloud)|local only"#
-        ) {
-            return .internalData
-        }
-        if s.hasAny([
+    // Pattern definitions are static. A regex on a long Swift String may otherwise cross
+    // the NSString bridge for every candidate word boundary, especially in Chinese text.
+    private static let credentials = try! NSRegularExpression(
+        pattern:
+            #"(?i)(?:api[_-]?(?:key|token)|\btoken|password|passwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|authorization|口令|密码|秘钥|密钥|验证码)["']?\s*[:：=]\s*["']?[^,\s"'}]+|(?:^|\s)(?:AKIA|ASIA)[A-Z0-9]{16}\b"#,
+        options: .caseInsensitive)
+    private static let secrets = try! NSRegularExpression(
+        pattern:
+            #"(?:-----BEGIN (?:[A-Z]+ )?PRIVATE KEY|(?:sk|ghp|gho|xox[baprs]|github_pat)[_-][a-z0-9_-]{10,}|(?:password|secret|access[_ -]?token|api[_ -]?key|authorization|口令|密码|密钥|验证码)\s*(?:[：:=]|为|是)\s*\S+|bearer\s+\S{8,}|https?://[^/\s:]+:[^/\s]+@)"#,
+        options: .caseInsensitive)
+    private static let restrictions = try! NSRegularExpression(
+        pattern:
+            #"(?:请勿|不要|不准|不许|不允许|禁止|严禁|不能|不可|不得|不必|切勿|勿|别|不)\s*(?:再|自动|将本次内容|把内容|向外|对外|传到|发送到|提交给)?\s*(?:上传|联网|上网|外传|外发|传给模型|传给大模型|发给模型|发到云端|发送到云端|保存到历史|保存历史|留记录|存入历史|记录历史|留存|留痕|保存|写入历史)|(?:仅限|只在|仅在|限于|只限)(?:本地|本机|离线)|(?:本地|本机|离线)处理|不出本地|无痕(?:模式|处理)|do not (?:upload|save|retain|send to the cloud)|local only"#,
+        options: .caseInsensitive)
+    private static let localTerms = try! NSRegularExpression(
+        pattern: [
             "保密", "客户名单", "内部资料", "公司内部", "不得外传", "内部文件", "不外传", "仅限内部", "底价", "商业机密", "内部配方", "未公开配方", "身份证", "内部报价",
             "真实配方", "病历", "confidential", "/Users/", "仅本机", "只在本机", "不要外传", "不许外传", "不可外传", "商业秘密", "个人资料", "私人信息",
             "内部数据", "涉密", "隐私", "不要上传", "禁止上传", "不要联网", "不出本机", "不发云端",
-        ])
-            || s.matches(
-                #"(?:\b\d{17}[\dx]\b|(?<!\d)1[3-9]\d{9}(?!\d)|[\w.+-]+@[\w.-]+\.\w{2,}|(?:\b10\.|192\.168\.)\d+\.\d+)"#
-            )
-        {
-            return .internalData
-        }
+        ]
+        .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|"),
+        options: .caseInsensitive)
+    private static let numbered = try! NSRegularExpression(
+        pattern: #"(?:\b\d{17}[\dx]\b|(?<!\d)1[3-9]\d{9}(?!\d)|(?:\b10\.|192\.168\.)\d+\.\d+)"#,
+        options: .caseInsensitive)
+    // Existence only. The last character before @ is enough for the original unanchored test.
+    private static let email = try! NSRegularExpression(
+        pattern: #"[\w.+-]@[\w.-]+\.\w{2,}"#, options: .caseInsensitive)
+    public static func assess(_ s: String) -> Self {
+        guard !s.isEmpty else { return .normal }
+        let len = s.utf16.count
+        let text = len < 384 ? s : NSString(characters: Array(s.utf16), length: len) as String
+        let bounds = NSRange(location: 0, length: len)
+        func hit(_ re: NSRegularExpression) -> Bool { re.firstMatch(in: text, range: bounds) != nil }
+        if hit(credentials) || hit(secrets) { return .credential }
+        if hit(restrictions) || hit(localTerms) { return .internalData }
+        if s.utf8.contains(64) && hit(email) { return .internalData }
+        if s.rangeOfCharacter(from: .decimalDigits) != nil && hit(numbered) { return .internalData }
         return .normal
     }
     public var message: String {

@@ -235,6 +235,23 @@
             exit(errors.isEmpty ? 0 : 2)
         }
         private func revisionChecks() {
+            let guarded = Desk(store: store)
+            guarded.request.input = "请原样返回合成标题"
+            guarded.local()
+            check(!guarded.privateNow && guarded.usable, "screened public content")
+            guarded.result?.body = "token=EXAMPLE_ONLY"
+            check(guarded.privateNow && !guarded.usable, "newly typed credential immediately changes eligibility")
+            guarded.result?.body = "普通标题"
+            check(!guarded.privateNow && guarded.usable, "public edit rechecked")
+            guarded.previousBodies = ["旧稿包含内部资料"]
+            check(guarded.privateNow, "earlier versions participate in privacy checks")
+            guarded.previousBodies = []
+            guarded.request.facts = "请勿上传"
+            check(guarded.privateNow && guarded.privacy == .internalData, "new material invalidates cached result")
+            guarded.endSession()
+            check(
+                guarded.request.input.isEmpty && !guarded.privateNow && guarded.privacy == .normal,
+                "no stale privacy verdict on reset")
             let d = Desk(store: store)
             let question = Question("ai.面向谁", "面向谁", ["甲组", "乙组"], "决定用语")
             d.reset(Request("请整理本周变更记录"))
