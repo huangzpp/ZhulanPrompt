@@ -2,19 +2,25 @@
 
 你说个大概，明意帮你说清楚。需求明确时保留原话，有歧义时只问影响结果的问题。可以只拿提示词，也可以让对话助手理清后直接做，或等你确认再做。
 
+**[下载 Mac 工作台](https://github.com/mkkkzhulan/ZhulanPrompt/releases/download/v0.2.0/Mingyi-0.2.0-macOS-Universal.zip)**　·　**[打开 GPT 提示词](https://raw.githubusercontent.com/mkkkzhulan/ZhulanPrompt/main/docs/share/mingyi-gpt.txt)**　·　[下载 Codex 技能](https://github.com/mkkkzhulan/ZhulanPrompt/releases/download/v0.2.0/Mingyi-0.2.0-Codex-Skill.zip)　·　[版本说明与校验值](https://github.com/mkkkzhulan/ZhulanPrompt/releases/tag/v0.2.0)
+
+用 Windows、手机或只想先试一句，直接复制 GPT 提示词到新对话即可。Mac 工作台需要 macOS 14 或更高版本，首次打开前请留意下方的签名说明。
+
 <a href="docs/share/mingyi.png"><img src="docs/share/mingyi.png" width="360" alt="明意把整理会议记录的需求变成一条包含任务、负责人和截止时间的待办清单指令"></a>
 
 ## 从哪里开始
 
 - **在 GPT 里试用**　复制 [个人定制版提示词](docs/share/mingyi-gpt.txt) 的全文，发到一段新对话。回答几个问题后，用一句日常需求试试。可以直接说「只优化，别执行」。
-- **在 Codex 里用**　下载仓库后，在项目根目录运行 `./scripts/install-skill.sh`，在能加载技能的对话里输入 `$mingyi` 和你的需求。
-- **在 Mac 上精修**　安装下方的工作台，可以锁定原句、对比改动、纠正已有回答和导出成稿。本机整理可离线使用，Codex 精修另需已有登录与可用额度。
+- **在 Codex 里用**　解压技能包，把整个 `mingyi` 文件夹放入 `~/.codex/skills/`。自定义了 `CODEX_HOME` 时放入该目录下的 `skills/`。有旧版请先备份。也可以下载源码，在项目根目录运行 `./scripts/install-skill.sh`。在能加载技能的对话里输入 `$mingyi` 和你的需求。
+- **在 Mac 上精修**　下载上方的通用版 ZIP，解压后把「逐岚·明意」拖到「应用程序」文件夹再打开。可锁定原句、对比改动、纠正已有回答和导出成稿。本机整理可离线使用，Codex 精修另需已有登录与可用额度。
+
+**首次打开 Mac 版**　0.2.0 包含 Apple 芯片和 Intel 两种架构，使用本机构建签名，未做 Apple 开发者 ID 签名和公证。macOS 可能拦截从网上下载的应用。遇到提示时，请先核对下载来源和 [SHA-256 校验值](https://github.com/mkkkzhulan/ZhulanPrompt/releases/download/v0.2.0/SHA256SUMS)，参考 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。也可选择从下方源码构建，或直接使用 GPT 版。
 
 另有 [介绍图原图](docs/share/mingyi.png) 和 [0.2.0 对话指令与工作台精修示例](docs/share/mingyi-prompts-0.2.0.txt)。工作台按任务组合指令，示例里的 JSON 供程序使用。
 
 ## 从源码安装 Mac 工作台
 
-需要 macOS 14 或更高版本，以及带 Swift 5.10 或更高版本的 Xcode 或 Command Line Tools。在有仓库读取权限的电脑上，进入合适的父目录后执行以下命令。已有源码时，直接在项目根目录从 `./scripts/check.sh` 开始。
+需要 macOS 14 或更高版本，以及带 Swift 5.10 或更高版本的 Xcode 或 Command Line Tools。进入合适的父目录后执行以下命令。已有源码时，直接在项目根目录从 `./scripts/check.sh` 开始。
 
 ```sh
 git clone https://github.com/mkkkzhulan/ZhulanPrompt.git
@@ -25,9 +31,9 @@ open "$HOME/Applications/逐岚·明意.app"
 
 安装脚本在本机编译、签名并安装到个人应用目录。更新前请先退出明意。只想构建时运行 `./scripts/build.sh`，生成的应用在 `out/` 目录下。
 
-## M5 上先试一次 · 0.2.0
+## Mac 上先试一次 · 0.2.0
 
-打开 `~/Applications/逐岚·明意.app`，把下面这句写进工作台。
+打开「逐岚·明意」，把下面这句写进工作台。
 
 > 读书清单首屏找东西太麻烦了，想简单一点，但书名、作者和阅读进度都得能找到。先给两个界面方案，别改代码。
 
@@ -106,3 +112,4 @@ M1 首版第四轮盲评中，30 对交付有 5 对改善、23 对持平、2 对
 - [六轮确认的产品定义与公开依据，保留开发启动前的原稿](docs/R1.md)
 
 源码目录为 `~/Developer/ZhulanPrompt/`，运行数据为 `~/Library/Application Support/ZhulanPrompt/`。两台机器分别管理登录、权限、历史和敏感内容。
+- [测试报告中的历史编号与公开版本对照](docs/TestRevisions.md)
