@@ -1,6 +1,29 @@
-# 逐岚·明意 Clarify
+# 逐岚·明意 · 个人提示词优化器
 
-让 AI 先弄懂你说的需求，再动手。日常留在原来的对话里说，需要对照、纠偏或导出时再打开 Mac 工作台。
+你说个大概，明意帮你说清楚。需求明确时保留原话，有歧义时只问影响结果的问题。可以只拿提示词，也可以让对话助手理清后直接做，或等你确认再做。
+
+<a href="docs/share/mingyi.png"><img src="docs/share/mingyi.png" width="360" alt="明意把整理会议记录的需求变成一条包含任务、负责人和截止时间的待办清单指令"></a>
+
+## 从哪里开始
+
+- **在 GPT 里试用**　复制 [个人定制版提示词](docs/share/mingyi-gpt.txt) 的全文，发到一段新对话。回答几个问题后，用一句日常需求试试。可以直接说「只优化，别执行」。
+- **在 Codex 里用**　下载仓库后，在项目根目录运行 `./scripts/install-skill.sh`，在能加载技能的对话里输入 `$mingyi` 和你的需求。
+- **在 Mac 上精修**　安装下方的工作台，可以锁定原句、对比改动、纠正已有回答和导出成稿。本机整理可离线使用，Codex 精修另需已有登录与可用额度。
+
+另有 [介绍图原图](docs/share/mingyi.png) 和 [0.2.0 对话指令与工作台精修示例](docs/share/mingyi-prompts-0.2.0.txt)。工作台按任务组合指令，示例里的 JSON 供程序使用。
+
+## 从源码安装 Mac 工作台
+
+需要 macOS 14 或更高版本，以及带 Swift 5.10 或更高版本的 Xcode 或 Command Line Tools。在有仓库读取权限的电脑上，进入合适的父目录后执行以下命令。已有源码时，直接在项目根目录从 `./scripts/check.sh` 开始。
+
+```sh
+git clone https://github.com/mkkkzhulan/ZhulanPrompt.git
+cd ZhulanPrompt
+./scripts/check.sh && ./scripts/install.sh
+open "$HOME/Applications/逐岚·明意.app"
+```
+
+安装脚本在本机编译、签名并安装到个人应用目录。更新前请先退出明意。只想构建时运行 `./scripts/build.sh`，生成的应用在 `out/` 目录下。
 
 ## M5 上先试一次 · 0.2.0
 
