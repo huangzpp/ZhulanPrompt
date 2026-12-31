@@ -5,15 +5,6 @@
 规则层移植自开源项目 [逐岚·明意（ZhulanPrompt）](https://github.com/mkkkzhulan/ZhulanPrompt)（macOS 原生版），
 并保留本项目原有的多段占位符锁词、多模型路由与 SQLite 持久化。
 
-## 分支说明
-
-| 分支 | 内容 |
-|---|---|
-| `main` | 上游 macOS 原生版（未改动） |
-| `docker` | 本分支：Docker 版当前版本（已全量移植参考实现的规则层） |
-| `docker-m1` | 归档：2026-12-31 凌晨构建的 Docker 版 M1 |
-
-
 ## 工作流
 
 写原话 → 本机追问 → 本机成稿 →（可选）发送预览 → 模型精修 → 后置校验 → 产物与版本历史
@@ -55,6 +46,7 @@
 
 **其他**
 - 多 Provider / 多模型管理（连通测试、拉取模型、模型可调用性测试）
+- 协议支持：`openai_compatible`、`anthropic_compatible`、`gemini`（Google Generative Language API）
 - 个人专属指令（版本历史 + 回滚 + 一键复制）
 - 深色 / 浅色主题
 
@@ -107,6 +99,17 @@ ssh 252 "cd /opt/clarify-local && docker compose up -d --build"
 - 网关在局域网另一台机器：直接填 `http://<内网IP>:<端口>/v1`
 - Base URL 不带 `/v1` 会自动补全
 - 先「测试连通」→「拉取模型」→ 在输入框右下角选模型
+
+### 接入 Gemini
+
+1. 设置 → 添加 → 协议选 `gemini`（Base URL 会自动填 `https://generativelanguage.googleapis.com`，不带 `/v1beta` 会自动补全）
+2. API Key 必填（Google AI Studio 获取），填好后「测试连通」应返回 200 与模型数量
+3. 「拉取模型」会导入支持 `generateContent` 的模型（如 `gemini-2.5-pro`），也可以手动填模型 ID
+4. 没有 Key 时不会误发：连通测试与精修都会返回 403，并提示「需要有效的 API Key」
+
+参数映射：`temperature` → `generationConfig.temperature`，`max_tokens` → `maxOutputTokens`，
+`top_p` / `top_k` / `stop` → `topP` / `topK` / `stopSequences`，`thinking_budget` → `thinkingConfig.thinkingBudget`；
+其余未知参数会被忽略（Gemini 对多余字段直接返回 400）。思考内容（`parts[].thought`）会单独流式展示，不混入产物。
 
 ### 数据与备份
 

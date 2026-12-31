@@ -9,7 +9,7 @@ Mode = Literal["clarify", "rectify"]
 Depth = Literal["fast", "smart", "deep", "grill"]
 OutputMode = Literal["prompt", "confirm", "handoff"]
 Scene = Literal["auto", "code", "compare", "report", "general"]
-Protocol = Literal["openai_compatible", "anthropic_compatible"]
+Protocol = Literal["openai_compatible", "anthropic_compatible", "gemini"]
 
 # 对齐参考实现后的新枚举
 Output = Literal["general", "agent", "transfer", "stages"]

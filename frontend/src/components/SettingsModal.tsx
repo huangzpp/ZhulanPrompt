@@ -155,27 +155,42 @@ function ProviderSection() {
               <select
                 className="select"
                 value={protocol}
-                onChange={(e) => setProtocol(e.target.value as Protocol)}
+                onChange={(e) => {
+                  const next = e.target.value as Protocol
+                  setProtocol(next)
+                  if (next === 'gemini' && !baseUrl.trim()) {
+                    setBaseUrl('https://generativelanguage.googleapis.com')
+                  }
+                }}
               >
                 <option value="openai_compatible">openai_compatible（/v1/chat/completions）</option>
                 <option value="anthropic_compatible">anthropic_compatible（/v1/messages）</option>
+                <option value="gemini">gemini（Google Generative Language API）</option>
               </select>
             </div>
             <div className="md:col-span-2">
-              <div className="label">Base URL（不带 /v1 会自动补全）</div>
+              <div className="label">
+                Base URL（{protocol === 'gemini' ? '不带 /v1beta 会自动补全' : '不带 /v1 会自动补全'}）
+              </div>
               <input
                 className="input"
-                placeholder="例如：http://192.168.2.252:3000/v1"
+                placeholder={
+                  protocol === 'gemini'
+                    ? 'https://generativelanguage.googleapis.com'
+                    : '例如：http://192.168.2.252:3000/v1'
+                }
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
               />
             </div>
             <div>
-              <div className="label">API Key（本地无鉴权服务可留空）</div>
+              <div className="label">
+                API Key（{protocol === 'gemini' ? 'Gemini 必填，Google AI Studio 获取' : '本地无鉴权服务可留空'}）
+              </div>
               <input
                 className="input"
                 type="password"
-                placeholder="sk-..."
+                placeholder={protocol === 'gemini' ? 'AIza...' : 'sk-...'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
               />

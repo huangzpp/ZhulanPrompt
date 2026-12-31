@@ -4,7 +4,7 @@ export type Output = 'general' | 'agent' | 'transfer' | 'stages'
 export type Scenario = 'auto' | 'software' | 'science' | 'innovation' | 'office' | 'handoff' | 'life'
 export type Voice = 'natural' | 'professional' | 'concise' | 'engineering'
 export type Language = 'chinese' | 'english' | 'both'
-export type Protocol = 'openai_compatible' | 'anthropic_compatible'
+export type Protocol = 'openai_compatible' | 'anthropic_compatible' | 'gemini'
 
 export interface WorkbenchState {
   input: string
