@@ -1,0 +1,23 @@
+services:
+  clarify-local:
+    build: .
+    image: clarify-local:latest
+    container_name: clarify-local
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8090}:8000"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - ACCESS_PASSWORD=${ACCESS_PASSWORD:-}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - DB_PATH=/app/data/clarify.db
+    volumes:
+      - ${DATA_DIR:-./data}:/app/data
+    extra_hosts:
+      # 允许容器内通过 http://host.docker.internal:<port>/v1 访问宿主机本地 API
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health',timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
