@@ -6,6 +6,7 @@ import Sidebar from './components/Sidebar'
 import Workbench from './components/Workbench'
 import SettingsModal from './components/SettingsModal'
 import ProfileModal from './components/ProfileModal'
+import SessionDetailModal from './components/SessionDetailModal'
 
 function Toasts() {
   const toasts = useToastStore((s) => s.toasts)
@@ -97,6 +98,8 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [inspectId, setInspectId] = useState<string | null>(null)
+  const [clonedSeed, setClonedSeed] = useState<{ nonce: number; state: Partial<import('./types').WorkbenchState> } | null>(null)
 
   // 会话与地址栏同步：刷新页面不丢当前会话
   useEffect(() => {
@@ -144,10 +147,43 @@ export default function App() {
     await refreshSessions()
   }
 
+  const cloneSession = async (id: string) => {
+    try {
+      const detail = await api.getSession(id)
+      const saved = detail.state || {}
+      const last = [...detail.turns].reverse().find((t) => t.raw_input)
+      const input = (saved.input || last?.raw_input || '').trim()
+      setSessionId(null)
+      setClonedSeed({
+        nonce: Date.now(),
+        state: {
+          input,
+          kind: 'compose',
+          depth: saved.depth ?? detail.depth,
+          output: saved.output ?? detail.output,
+          scenario: saved.scenario ?? detail.scenario,
+          voice: saved.voice ?? detail.voice,
+          target: saved.target ?? detail.target,
+          language: saved.language ?? detail.language,
+          guidance: saved.guidance ?? detail.guidance,
+          facts: '',
+          previous: '',
+          correction: '',
+          decisions: {},
+          skipped: [],
+        },
+      })
+      push('已作为新需求打开：保留原话与设置，清空了问答和材料', 'info')
+    } catch (err) {
+      push(err instanceof Error ? err.message : '读取会话失败', 'error')
+    }
+  }
+
   const deleteSession = async (id: string) => {
     if (!window.confirm('删除这条记录及其全部轮次？')) return
     await api.deleteSession(id)
     if (sessionId === id) setSessionId(null)
+    if (inspectId === id) setInspectId(null)
     await refreshSessions()
     push('已删除', 'info')
   }
@@ -165,6 +201,8 @@ export default function App() {
         <Sidebar
           currentId={sessionId}
           onSelect={(id) => setSessionId(id)}
+          onInspect={(id) => setInspectId(id)}
+          onClone={(id) => void cloneSession(id)}
           onNew={() => setSessionId(null)}
           onOpenSettings={() => setShowSettings(true)}
           onOpenProfile={() => setShowProfile(true)}
@@ -212,6 +250,10 @@ export default function App() {
             <div className="mb-1 font-medium">快捷键与工作方式</div>
             <ul className="space-y-0.5" style={{ color: 'var(--text-dim)' }}>
               <li>· Ctrl/⌘ + Enter：本机整理（不联网）</li>
+              <li>· Ctrl/⌘ + Shift + Enter：打开发送预览</li>
+              <li>· Ctrl/⌘ + Shift + C：复制当前产物正文</li>
+              <li>· Ctrl/⌘ + Shift + D：切换「看改动」对比</li>
+              <li>· Esc：关闭预览弹窗或停止流式生成</li>
               <li>· Ctrl/⌘ + N：新建需求</li>
               <li>· Ctrl/⌘ + ,：打开模型与 API 设置</li>
               <li>· 选中文字后点「锁定原句」，精修后会按字节级原样还原</li>
@@ -223,6 +265,8 @@ export default function App() {
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Workbench
             sessionId={sessionId}
+            clonedSeed={clonedSeed}
+            onClonedSeedConsumed={() => setClonedSeed(null)}
             onSessionCreated={(id) => {
               setSessionId(id)
               void refreshSessions()
@@ -235,6 +279,17 @@ export default function App() {
 
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {showProfile && <ProfileModal onClose={() => setShowProfile(false)} />}
+      {inspectId && (
+        <SessionDetailModal
+          sessionId={inspectId}
+          onClose={() => setInspectId(null)}
+          onOpenInWorkbench={(id) => {
+            setInspectId(null)
+            setSessionId(id)
+          }}
+          onDelete={(id) => void deleteSession(id)}
+        />
+      )}
       <Toasts />
     </div>
   )

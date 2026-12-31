@@ -1,10 +1,13 @@
-import { Plus, Search, Settings, Star, ExternalLink, Trash2 } from 'lucide-react'
+import { Plus, Search, Settings, Star, ExternalLink, Trash2, Eye, CopyPlus } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import type { Session } from '../types'
+import { formatWhen } from '../utils'
 
 interface Props {
   currentId: string | null
   onSelect: (id: string) => void
+  onInspect: (id: string) => void
+  onClone: (id: string) => void
   onNew: () => void
   onOpenSettings: () => void
   onOpenProfile: () => void
@@ -14,6 +17,8 @@ interface Props {
 export default function Sidebar({
   currentId,
   onSelect,
+  onInspect,
+  onClone,
   onNew,
   onOpenSettings,
   onOpenProfile,
@@ -106,34 +111,78 @@ export default function Sidebar({
           sessions.map((s: Session) => (
             <div
               key={s.id}
-              className="group relative mb-0.5 cursor-pointer rounded-lg px-3 py-2"
+              className="group relative mb-1 cursor-pointer rounded-lg px-3 py-2"
               style={{
                 background: s.id === currentId ? 'var(--bg-elevated)' : 'transparent',
               }}
-              onClick={() => onSelect(s.id)}
+              onClick={() => onInspect(s.id)}
+              title="点击查看这条历史的完整内容"
             >
-              <div className="flex items-center gap-1.5 pr-6">
+              <div className="flex items-center gap-1.5 pr-16">
                 {s.is_starred && (
                   <Star size={12} style={{ color: 'var(--warn)' }} fill="currentColor" className="shrink-0" />
                 )}
                 <span className="truncate text-[13px]">{s.title}</span>
               </div>
-              {s.preview && (
-                <div className="truncate text-[11.5px]" style={{ color: 'var(--text-faint)' }}>
+
+              {s.preview ? (
+                <div
+                  className="mt-0.5 line-clamp-2 text-[11.5px] leading-[1.5]"
+                  style={{ color: 'var(--text-dim)' }}
+                >
                   {s.preview}
                 </div>
+              ) : (
+                <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-faint)' }}>
+                  （空记录）
+                </div>
               )}
-              <button
-                className="absolute top-2 right-2 hidden rounded p-1 group-hover:block"
+
+              <div
+                className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]"
                 style={{ color: 'var(--text-faint)' }}
-                title="删除该记录"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onDelete(s.id)
-                }}
               >
-                <Trash2 size={13} />
-              </button>
+                <span>{formatWhen(s.updated_at)}</span>
+                {(s.turn_count ?? 0) > 0 && <span>· {s.turn_count} 轮</span>}
+                {(s.version_count ?? 0) > 0 && <span>· {s.version_count} 版</span>}
+                {(s.turn_count ?? 0) === 0 && s.has_draft && <span>· 草稿</span>}
+              </div>
+
+              <div className="absolute top-2 right-2 hidden items-center gap-0.5 group-hover:flex">
+                <button
+                  className="rounded p-1"
+                  style={{ color: 'var(--text-faint)' }}
+                  title="作为新需求（保留原话与设置，清空问答和材料）"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onClone(s.id)
+                  }}
+                >
+                  <CopyPlus size={13} />
+                </button>
+                <button
+                  className="rounded p-1"
+                  style={{ color: 'var(--text-faint)' }}
+                  title="在工作台中打开"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onSelect(s.id)
+                  }}
+                >
+                  <Eye size={13} />
+                </button>
+                <button
+                  className="rounded p-1"
+                  style={{ color: 'var(--text-faint)' }}
+                  title="删除该记录"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onDelete(s.id)
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
           ))
         )}

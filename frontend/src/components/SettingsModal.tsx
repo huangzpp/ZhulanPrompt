@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Plus,
   RefreshCw,
@@ -10,6 +10,9 @@ import {
   X,
   Server,
   Cpu,
+  Pencil,
+  Download,
+  Upload,
 } from 'lucide-react'
 import { api, ApiError } from '../api/client'
 import { useAppStore, useToastStore } from '../stores/useAppStore'
@@ -36,6 +39,69 @@ function ProviderSection() {
   const [headersText, setHeadersText] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [testInfo, setTestInfo] = useState<Record<string, string>>({})
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState<{
+    name: string
+    protocol: Protocol
+    base_url: string
+    api_key: string
+    timeout_sec: number
+    extra_headers: string
+  }>({
+    name: '',
+    protocol: 'openai_compatible',
+    base_url: '',
+    api_key: '',
+    timeout_sec: 120,
+    extra_headers: '',
+  })
+
+  const startEdit = (p: Provider) => {
+    setEditingId(p.id)
+    setEditForm({
+      name: p.name,
+      protocol: p.protocol,
+      base_url: p.base_url,
+      api_key: '',
+      timeout_sec: p.timeout_sec,
+      extra_headers: Object.keys(p.extra_headers || {}).length
+        ? JSON.stringify(p.extra_headers, null, 2)
+        : '',
+    })
+  }
+
+  const saveEdit = async () => {
+    if (!editingId) return
+    if (!editForm.name.trim() || !editForm.base_url.trim()) {
+      push('名称和 Base URL 必填', 'info')
+      return
+    }
+    let extraHeaders: Record<string, string> = {}
+    if (editForm.extra_headers.trim()) {
+      try {
+        extraHeaders = JSON.parse(editForm.extra_headers)
+      } catch {
+        push('自定义请求头不是合法 JSON', 'error')
+        return
+      }
+    }
+    const payload: Record<string, unknown> = {
+      name: editForm.name,
+      protocol: editForm.protocol,
+      base_url: editForm.base_url,
+      timeout_sec: editForm.timeout_sec,
+      extra_headers: extraHeaders,
+    }
+    if (editForm.api_key.trim()) payload.api_key = editForm.api_key.trim()
+    try {
+      await api.updateProvider(editingId, payload)
+      setEditingId(null)
+      await Promise.all([refreshProviders(), refreshModels()])
+      push('Provider 已更新', 'success')
+    } catch (err) {
+      push(err instanceof ApiError ? err.message : '更新失败', 'error')
+    }
+  }
 
   const create = async () => {
     if (!name.trim() || !baseUrl.trim()) {
@@ -255,6 +321,13 @@ function ProviderSection() {
                     <RefreshCw size={13} />
                     拉取模型
                   </button>
+                  <button
+                    className="btn"
+                    onClick={() => (editingId === p.id ? setEditingId(null) : startEdit(p))}
+                  >
+                    <Pencil size={13} />
+                    {editingId === p.id ? '收起' : '编辑'}
+                  </button>
                   <button className="btn" onClick={() => void toggle(p)}>
                     {p.is_enabled ? '停用' : '启用'}
                   </button>
@@ -263,6 +336,83 @@ function ProviderSection() {
                   </button>
                 </div>
               </div>
+              {editingId === p.id && (
+                <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--bg-card)' }}>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div>
+                      <div className="label">名称</div>
+                      <input
+                        className="input"
+                        value={editForm.name}
+                        onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <div className="label">协议</div>
+                      <select
+                        className="select"
+                        value={editForm.protocol}
+                        onChange={(e) =>
+                          setEditForm((f) => ({ ...f, protocol: e.target.value as Protocol }))
+                        }
+                      >
+                        <option value="openai_compatible">openai_compatible（/v1/chat/completions）</option>
+                        <option value="anthropic_compatible">anthropic_compatible（/v1/messages）</option>
+                        <option value="gemini">gemini（Google Generative Language API）</option>
+                      </select>
+                    </div>
+                    <div className="md:col-span-2">
+                      <div className="label">Base URL</div>
+                      <input
+                        className="input"
+                        value={editForm.base_url}
+                        onChange={(e) => setEditForm((f) => ({ ...f, base_url: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <div className="label">重置 API Key（留空保持不变）</div>
+                      <input
+                        className="input"
+                        type="password"
+                        placeholder={p.has_api_key ? `当前：${p.api_key_masked}` : '输入新 Key'}
+                        value={editForm.api_key}
+                        onChange={(e) => setEditForm((f) => ({ ...f, api_key: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <div className="label">超时（秒）</div>
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        max={1800}
+                        value={editForm.timeout_sec}
+                        onChange={(e) =>
+                          setEditForm((f) => ({ ...f, timeout_sec: Number(e.target.value) || 120 }))
+                        }
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <div className="label">自定义请求头（JSON，可留空）</div>
+                      <input
+                        className="input font-mono text-[12px]"
+                        value={editForm.extra_headers}
+                        onChange={(e) =>
+                          setEditForm((f) => ({ ...f, extra_headers: e.target.value }))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button className="btn" onClick={() => setEditingId(null)}>
+                      取消
+                    </button>
+                    <button className="btn btn-primary" onClick={() => void saveEdit()}>
+                      保存修改
+                    </button>
+                  </div>
+                </div>
+              )}
               {testInfo[p.id] && (
                 <div
                   className="mt-2 flex items-center gap-1.5 text-[12.5px]"
@@ -295,6 +445,70 @@ function ModelSection() {
   const [isDefault, setIsDefault] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [testInfo, setTestInfo] = useState<Record<string, string>>({})
+  const [editingModelId, setEditingModelId] = useState<string | null>(null)
+  const [editModelForm, setEditModelForm] = useState<{
+    model_id: string
+    display_name: string
+    tags: string[]
+    temperature: string
+    max_tokens: string
+    extra_params: string
+  }>({
+    model_id: '',
+    display_name: '',
+    tags: [],
+    temperature: '',
+    max_tokens: '',
+    extra_params: '',
+  })
+
+  const startEditModel = (m: ModelRecord) => {
+    const dp = { ...(m.default_params || {}) }
+    const temp = dp.temperature != null ? String(dp.temperature) : ''
+    const maxTok = dp.max_tokens != null ? String(dp.max_tokens) : ''
+    delete dp.temperature
+    delete dp.max_tokens
+    setEditingModelId(m.id)
+    setEditModelForm({
+      model_id: m.model_id,
+      display_name: m.display_name,
+      tags: [...(m.tags || [])],
+      temperature: temp,
+      max_tokens: maxTok,
+      extra_params: Object.keys(dp).length ? JSON.stringify(dp) : '',
+    })
+  }
+
+  const saveEditModel = async () => {
+    if (!editingModelId || !editModelForm.model_id.trim()) {
+      push('模型 ID 必填', 'info')
+      return
+    }
+    let params: Record<string, unknown> = {}
+    if (editModelForm.extra_params.trim()) {
+      try {
+        params = JSON.parse(editModelForm.extra_params)
+      } catch {
+        push('其他默认参数不是合法 JSON', 'error')
+        return
+      }
+    }
+    if (editModelForm.temperature.trim() !== '') params.temperature = Number(editModelForm.temperature)
+    if (editModelForm.max_tokens.trim() !== '') params.max_tokens = Number(editModelForm.max_tokens)
+    try {
+      await api.updateModel(editingModelId, {
+        model_id: editModelForm.model_id,
+        display_name: editModelForm.display_name || editModelForm.model_id,
+        tags: editModelForm.tags,
+        default_params: params,
+      })
+      setEditingModelId(null)
+      await refreshModels()
+      push('模型已更新', 'success')
+    } catch (err) {
+      push(err instanceof ApiError ? err.message : '更新失败', 'error')
+    }
+  }
 
   useEffect(() => {
     if (!providerId && providers.length) setProviderId(providers[0].id)
@@ -466,6 +680,15 @@ function ModelSection() {
                     {busyId === m.id ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />}
                     测试
                   </button>
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      editingModelId === m.id ? setEditingModelId(null) : startEditModel(m)
+                    }
+                  >
+                    <Pencil size={13} />
+                    {editingModelId === m.id ? '收起' : '编辑'}
+                  </button>
                   {!m.is_default && (
                     <button className="btn" onClick={() => void setDefault(m)}>
                       设为默认
@@ -479,6 +702,94 @@ function ModelSection() {
                   </button>
                 </div>
               </div>
+              {editingModelId === m.id && (
+                <div className="mt-3 rounded-lg p-3" style={{ background: 'var(--bg-card)' }}>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div>
+                      <div className="label">模型 ID</div>
+                      <input
+                        className="input"
+                        value={editModelForm.model_id}
+                        onChange={(e) =>
+                          setEditModelForm((f) => ({ ...f, model_id: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="label">展示名</div>
+                      <input
+                        className="input"
+                        value={editModelForm.display_name}
+                        onChange={(e) =>
+                          setEditModelForm((f) => ({ ...f, display_name: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="label">默认 temperature</div>
+                      <input
+                        className="input"
+                        value={editModelForm.temperature}
+                        onChange={(e) =>
+                          setEditModelForm((f) => ({ ...f, temperature: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="label">默认 max_tokens</div>
+                      <input
+                        className="input"
+                        value={editModelForm.max_tokens}
+                        onChange={(e) =>
+                          setEditModelForm((f) => ({ ...f, max_tokens: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <div className="label">其他默认参数（JSON，可留空）</div>
+                      <input
+                        className="input font-mono text-[12px]"
+                        placeholder='{"thinking_budget": 1024}'
+                        value={editModelForm.extra_params}
+                        onChange={(e) =>
+                          setEditModelForm((f) => ({ ...f, extra_params: e.target.value }))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {TAG_OPTIONS.map((t) => {
+                        const active = editModelForm.tags.includes(t.value)
+                        return (
+                          <button
+                            key={t.value}
+                            className={`chip ${active ? 'chip-active' : ''}`}
+                            onClick={() =>
+                              setEditModelForm((f) => ({
+                                ...f,
+                                tags: active
+                                  ? f.tags.filter((x) => x !== t.value)
+                                  : [...f.tags, t.value],
+                              }))
+                            }
+                          >
+                            {t.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <div className="flex gap-2">
+                      <button className="btn" onClick={() => setEditingModelId(null)}>
+                        取消
+                      </button>
+                      <button className="btn btn-primary" onClick={() => void saveEditModel()}>
+                        保存修改
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {testInfo[m.id] && (
                 <div
                   className="mt-2 flex items-center gap-1.5 text-[12.5px]"
@@ -496,15 +807,119 @@ function ModelSection() {
   )
 }
 
+function BackupSection() {
+  const refreshSessions = useAppStore((s) => s.refreshSessions)
+  const refreshProviders = useAppStore((s) => s.refreshProviders)
+  const refreshModels = useAppStore((s) => s.refreshModels)
+  const push = useToastStore((s) => s.push)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [resultText, setResultText] = useState('')
+
+  const handleExport = async () => {
+    setBusy(true)
+    try {
+      const data = await api.exportBackup()
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `clarify-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      push('备份已导出（不含 API Key）', 'success')
+    } catch (err) {
+      push(err instanceof ApiError ? err.message : '导出备份失败', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleImport = async (file: File) => {
+    setBusy(true)
+    setResultText('')
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text) as Record<string, unknown>
+      const res = await api.importBackup(parsed)
+      const c = res.imported
+      setResultText(
+        `已合并导入：会话 ${c.sessions ?? 0} · 轮次 ${c.session_turns ?? 0} · 版本 ${c.session_versions ?? 0} · Provider ${c.providers ?? 0} · 模型 ${c.models ?? 0} · 专属指令 ${c.user_profiles ?? 0}`,
+      )
+      await Promise.all([refreshSessions(), refreshProviders(), refreshModels()])
+      push('备份导入完成', 'success')
+    } catch (err) {
+      push(err instanceof Error ? err.message : '导入备份失败', 'error')
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  return (
+    <div className="mt-6">
+      <div className="mb-3 flex items-center justify-between">
+        <div className="text-[14px] font-medium">数据备份与导入</div>
+      </div>
+      <div className="rounded-lg p-3" style={{ background: 'var(--bg-elevated)' }}>
+        <div className="text-[12.5px]" style={{ color: 'var(--text-dim)' }}>
+          导出为 JSON 整库备份（包含会话、轮次、版本历史、专属指令和 Provider/模型结构，出于安全考虑不含 API Key）。
+          导入采用增量合并策略，不会覆盖现有会话与密钥。
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button className="btn" onClick={() => void handleExport()} disabled={busy}>
+            <Download size={14} />
+            导出 JSON 备份
+          </button>
+          <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>
+            <Upload size={14} />
+            导入备份恢复
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) void handleImport(file)
+            }}
+          />
+        </div>
+        {resultText && (
+          <div className="mt-2 text-[12.5px]" style={{ color: 'var(--accent)' }}>
+            {resultText}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const [encryption, setEncryption] = useState<boolean | null>(null)
+  const [encryptionSource, setEncryptionSource] = useState<string>('')
 
   useEffect(() => {
     void api
       .listProviders()
-      .then((r) => setEncryption(r.encryption_enabled))
+      .then((r) => {
+        setEncryption(r.encryption_enabled)
+        setEncryptionSource(r.encryption_source || '')
+      })
       .catch(() => setEncryption(null))
   }, [])
+
+  const encLabel =
+    encryptionSource === 'env'
+      ? ' · 已启用静态加密（环境变量 SECRET_KEY）'
+      : encryptionSource === 'auto_file'
+        ? ' · 已启用静态加密（数据目录自动密钥）'
+        : encryption === true
+          ? ' · 已启用静态加密'
+          : encryption === false
+            ? ' · 未启用静态加密（降级明文）'
+            : ''
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -516,9 +931,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           <div>
             <div className="text-[15px] font-medium">模型与 API 设置</div>
             <div className="text-[12px]" style={{ color: 'var(--text-faint)' }}>
-              密钥只存服务端，前端只看到脱敏值
-              {encryption === false && ' · 当前未设置 SECRET_KEY，密钥以明文存库'}
-              {encryption === true && ' · 已启用静态加密'}
+              密钥只存服务端，前端只看到脱敏值{encLabel}
             </div>
           </div>
           <button className="chip" onClick={onClose}>
@@ -529,6 +942,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
         <div className="overflow-y-auto p-5">
           <ProviderSection />
           <ModelSection />
+          <BackupSection />
         </div>
       </div>
     </div>

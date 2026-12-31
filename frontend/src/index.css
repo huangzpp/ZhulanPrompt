@@ -204,6 +204,42 @@ body {
     height: 1px;
     background: var(--border);
   }
+
+  /* 追问选项：必须有明确的 hover / 选中反馈，否则看起来像不可点的文本框 */
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border-radius: 10px;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .option:hover:not(:disabled) {
+    border-color: var(--accent-border);
+    background: var(--bg-elevated);
+  }
+  .option:focus-visible {
+    outline: 2px solid var(--accent-border);
+    outline-offset: 1px;
+  }
+  .option-on,
+  .option-on:hover:not(:disabled) {
+    background: var(--accent-bg);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .option:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 }
 
 .markdown-body {

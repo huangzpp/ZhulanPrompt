@@ -67,8 +67,12 @@ _LOCAL_TERMS = [
 ]
 _LOCAL_TERMS_RE = compile_pattern("|".join(re.escape(t) for t in _LOCAL_TERMS))
 
-_NUMBERED = compile_pattern(
-    r"(?:\b\d{17}[\dx]\b|(?<!\d)[1１][3-9３-９](?:[ \-‐‑–—]?\d){9}(?!\d)|(?:\b10\.|192\.168\.)\d+\.\d+)"
+_PRIVATE_IP = compile_pattern(
+    r"(?:\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\b192\.168\.\d{1,3}\.\d{1,3}\b|\b172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}\b)"
+)
+
+_SENSITIVE_ID_PHONE = compile_pattern(
+    r"(?:\b\d{17}[\dx]\b|(?<!\d)[1１][3-9３-９](?:[ \-‐‑–—]?\d){9}(?!\d))"
 )
 
 _EMAIL = compile_pattern(r"[\w.+-]@[\w.-]+\.\w{2,}")
@@ -176,13 +180,82 @@ def assess(text: str) -> Privacy:
         return Privacy.INTERNAL_DATA
     if "@" in text and hit(_EMAIL):
         return Privacy.INTERNAL_DATA
-    if _DIGIT.search(text) is not None and hit(_NUMBERED):
+    if _DIGIT.search(text) is not None and (hit(_SENSITIVE_ID_PHONE) or hit(_PRIVATE_IP)):
         return Privacy.INTERNAL_DATA
     return Privacy.NORMAL
 
 
-def can_share(text: str) -> bool:
-    return assess(text) is Privacy.NORMAL and not unfinished_private_field(text)
+def _has_non_ip_internal(text: str) -> bool:
+    scanned = _for_scanning(text)
+    if (
+        _RESTRICTIONS.search(scanned) is not None
+        or _LOCAL_TERMS_RE.search(scanned) is not None
+        or _NO_TRANSFER.search(scanned) is not None
+        or _handling_restriction(scanned)
+    ):
+        return True
+    if "@" in text and _EMAIL.search(scanned) is not None:
+        return True
+    if _DIGIT.search(text) is not None and _SENSITIVE_ID_PHONE.search(scanned) is not None:
+        return True
+    return False
+
+
+def is_private_ip_only(text: str) -> bool:
+    """仅命中内网 IP、未命中任何其他内部敏感词或联系方式时返回 True。"""
+    if not text or unfinished_private_field(text):
+        return False
+    if assess(text) is not Privacy.INTERNAL_DATA:
+        return False
+    scanned = _for_scanning(text)
+    return _PRIVATE_IP.search(scanned) is not None and not _has_non_ip_internal(text)
+
+
+def reasons(text: str) -> list[str]:
+    """返回可读的隐私命中原因标签，供前端展示。"""
+    if not text:
+        return []
+    out: list[str] = []
+    scanned = _for_scanning(text)
+    if _CREDENTIALS.search(scanned) is not None or _SECRETS.search(scanned) is not None:
+        out.append("凭据/密钥")
+    if (
+        _RESTRICTIONS.search(scanned) is not None
+        or _NO_TRANSFER.search(scanned) is not None
+        or _handling_restriction(scanned)
+    ):
+        out.append("禁止外发/本地限制词")
+    if _LOCAL_TERMS_RE.search(scanned) is not None:
+        out.append("内部敏感词")
+    if "@" in text and _EMAIL.search(scanned) is not None:
+        out.append("邮箱地址")
+    if _DIGIT.search(text) is not None and _SENSITIVE_ID_PHONE.search(scanned) is not None:
+        out.append("手机号/身份证号")
+    if _DIGIT.search(text) is not None and _PRIVATE_IP.search(scanned) is not None:
+        out.append("内网 IP 地址")
+    if unfinished_private_field(text):
+        out.append("未写完的联系方式或凭据")
+    return out
+
+
+def can_share(
+    text: str,
+    *,
+    allow_private_ip: bool = False,
+    allow_internal: bool = False,
+) -> bool:
+    if unfinished_private_field(text):
+        return False
+    level = assess(text)
+    if level is Privacy.CREDENTIAL:
+        return False
+    if level is Privacy.NORMAL:
+        return True
+    if allow_internal:
+        return True
+    if allow_private_ip and is_private_ip_only(text):
+        return True
+    return False
 
 
 def sensitive_fields(fields: list[str]) -> bool:
@@ -194,6 +267,8 @@ __all__ = [
     "Privacy",
     "assess",
     "can_share",
+    "is_private_ip_only",
+    "reasons",
     "unfinished_private_field",
     "sensitive_fields",
     "has_any",

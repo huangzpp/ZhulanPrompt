@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { diffLines } from 'diff'
 
 interface Props {
@@ -7,17 +8,28 @@ interface Props {
   afterLabel?: string
 }
 
+const MAX_DIFF_CHARS = 20000
+
 export default function DiffView({
   before,
   after,
   beforeLabel = '上一版',
   afterLabel = '这一版',
 }: Props) {
-  const parts = diffLines(before || '', after || '')
+  const safeBefore = before || ''
+  const safeAfter = after || ''
+  const tooLong = safeBefore.length + safeAfter.length > MAX_DIFF_CHARS
+
+  const parts = useMemo(() => {
+    if (tooLong) {
+      return diffLines(safeBefore.slice(0, MAX_DIFF_CHARS / 2), safeAfter.slice(0, MAX_DIFF_CHARS / 2))
+    }
+    return diffLines(safeBefore, safeAfter)
+  }, [safeBefore, safeAfter, tooLong])
 
   return (
     <div className="rounded-lg p-3" style={{ background: 'var(--bg-elevated)' }}>
-      <div className="mb-2 flex items-center gap-3 text-[12px]" style={{ color: 'var(--text-dim)' }}>
+      <div className="mb-2 flex flex-wrap items-center gap-3 text-[12px]" style={{ color: 'var(--text-dim)' }}>
         <span>
           <span
             className="mr-1 inline-block h-2 w-2 rounded-full"
@@ -32,6 +44,11 @@ export default function DiffView({
           />
           {afterLabel}（新增）
         </span>
+        {tooLong && (
+          <span style={{ color: 'var(--warn)' }}>
+            文本较长，仅对比前 {MAX_DIFF_CHARS / 2} 字以保证流畅度
+          </span>
+        )}
       </div>
       <div className="max-h-[420px] overflow-auto rounded" style={{ background: 'var(--bg-card)' }}>
         {parts.map((part, i) => {

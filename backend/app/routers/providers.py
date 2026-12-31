@@ -103,7 +103,11 @@ async def list_providers() -> dict[str, Any]:
     async with db_session() as db:
         cur = await db.execute("SELECT * FROM providers ORDER BY created_at ASC")
         rows = rows_to_dicts(await cur.fetchall())
-    return {"items": [provider_out(r) for r in rows], "encryption_enabled": crypto.encryption_enabled()}
+    return {
+        "items": [provider_out(r) for r in rows],
+        "encryption_enabled": crypto.encryption_enabled(),
+        "encryption_source": crypto.encryption_source(),
+    }
 
 
 @router.post("/providers", status_code=201)

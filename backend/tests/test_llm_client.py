@@ -254,6 +254,26 @@ def run() -> None:
     verify("".join(t for k, t, _ in events if k == "reasoning") == "想", "anthropic thinking 仍归思考")
     verify("".join(t for k, t, _ in events if k == "content") == "答", "anthropic 正文正确")
 
+    # ---------------------------------------------------------------- 内网/本地端点判定
+    for url in [
+        "http://localhost:8000/v1",
+        "http://127.0.0.1:11434",
+        "http://host.docker.internal:7863/v1",
+        "http://192.168.2.252:7863",
+        "http://10.0.0.1:8080/v1",
+        "http://172.16.5.2:3000/v1",
+        "http://mybox.local:8000",
+    ]:
+        verify(llm_client.is_local_or_private_endpoint(url), f"local/private endpoint recognized: {url}")
+    for url in [
+        "https://api.openai.com/v1",
+        "https://generativelanguage.googleapis.com",
+        "https://api.anthropic.com",
+        "http://172.32.0.1:8080",
+        "",
+    ]:
+        verify(not llm_client.is_local_or_private_endpoint(url), f"public/invalid endpoint not local: {url}")
+
 
 if __name__ == "__main__":
     run()

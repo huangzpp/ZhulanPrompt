@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Check,
   Copy,
@@ -14,23 +14,27 @@ import {
   Download,
   Quote,
   RotateCcw,
+  Pencil,
+  Save,
+  X,
 } from 'lucide-react'
-import type { AdviceOut, QuestionOut, RefineMeta, VersionOut } from '../types'
+import type { AdviceOut, RefineMeta, VersionOut } from '../types'
 import DiffView from './DiffView'
-import QuestionCards from './QuestionCards'
 
-export type AdviceSource = 'local' | 'refine' | 'original' | 'restore' | null
+export type AdviceSource = 'local' | 'refine' | 'original' | 'restore' | 'manual' | null
 
 const SOURCE_LABEL: Record<string, string> = {
   local: '本机成稿',
   refine: '模型精修',
   original: '沿用原话',
   restore: '已恢复版本',
+  manual: '手动微调',
 }
 
 interface Props {
   advice: AdviceOut | null
   source: AdviceSource
+  outputMode?: string
   streaming: boolean
   streamingText: string
   reasoningText: string
@@ -42,16 +46,19 @@ interface Props {
   previousBody: string
   reviewPrompts: string[]
   busy: boolean
+  showDiffExternal?: boolean
+  onToggleDiffExternal?: (next: boolean) => void
   onUseOriginal: () => void
+  onManualSave: (body: string) => void
   onRestore: (seq: number) => void
   onExport: (format: 'md' | 'handoff' | 'stages') => void
   onContinueRectify: () => void
-  onAnswerQuestion: (q: QuestionOut, value: string | null) => void
 }
 
 export default function ResultPanel({
   advice,
   source,
+  outputMode,
   streaming,
   streamingText,
   reasoningText,
@@ -63,19 +70,56 @@ export default function ResultPanel({
   previousBody,
   reviewPrompts,
   busy,
+  showDiffExternal,
+  onToggleDiffExternal,
   onUseOriginal,
+  onManualSave,
   onRestore,
   onExport,
   onContinueRectify,
-  onAnswerQuestion,
 }: Props) {
   const [copied, setCopied] = useState(false)
-  const [showDiff, setShowDiff] = useState(false)
+  const [showDiffLocal, setShowDiffLocal] = useState(false)
   const [showReasoning, setShowReasoning] = useState(false)
   const [showVersions, setShowVersions] = useState(false)
+  const [showExportMenu, setShowExportMenu] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [draftBody, setDraftBody] = useState('')
+  const [compareSeq, setCompareSeq] = useState<number | 'prev'>('prev')
+  const exportRef = useRef<HTMLDivElement>(null)
+
+  const showDiff = showDiffExternal ?? showDiffLocal
+  const setShowDiff = (val: boolean | ((v: boolean) => boolean)) => {
+    const next = typeof val === 'function' ? val(showDiff) : val
+    if (onToggleDiffExternal) onToggleDiffExternal(next)
+    else setShowDiffLocal(next)
+  }
+
+  useEffect(() => {
+    if (!showExportMenu) return
+    const onDoc = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) setShowExportMenu(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [showExportMenu])
+
+  useEffect(() => {
+    if (editing && advice?.body) {
+      setDraftBody(advice.body)
+    }
+  }, [editing, advice?.body])
 
   const text = advice?.body || streamingText
   if (!streaming && !advice) return null
+
+  const compareTarget =
+    compareSeq === 'prev'
+      ? { body: previousBody, label: '上一版' }
+      : (() => {
+          const found = versions.find((v) => v.seq === compareSeq)
+          return found ? { body: found.body, label: `#${found.seq}` } : { body: previousBody, label: '上一版' }
+        })()
 
   const copy = async () => {
     try {
@@ -87,7 +131,11 @@ export default function ResultPanel({
     }
   }
 
-  const aiQuestions = (advice?.questions || []).filter((q) => q.id.startsWith('ai.'))
+  const saveEdit = () => {
+    if (!draftBody.trim()) return
+    onManualSave(draftBody)
+    setEditing(false)
+  }
 
   return (
     <div className="card p-4">
@@ -111,10 +159,19 @@ export default function ResultPanel({
             {copied ? '已复制' : '复制正文'}
           </button>
           <button
+            className={`btn ${editing ? 'btn-primary' : ''}`}
+            onClick={() => setEditing((v) => !v)}
+            disabled={busy || streaming || !advice}
+            title="直接微调产物并保存为新版本"
+          >
+            <Pencil size={14} />
+            {editing ? '取消微调' : '微调正文'}
+          </button>
+          <button
             className={`btn ${showDiff ? 'btn-primary' : ''}`}
             onClick={() => setShowDiff((v) => !v)}
-            disabled={!advice || !previousBody}
-            title={previousBody ? '对比上一版' : '没有上一版可对比'}
+            disabled={!advice || (!previousBody && versions.length < 2)}
+            title={previousBody || versions.length >= 2 ? '对比历史版本（Ctrl/⌘ + Shift + D）' : '没有上一版可对比'}
           >
             <FileDiff size={14} />
             看改动
@@ -132,10 +189,52 @@ export default function ResultPanel({
             <History size={14} />
             版本 {versions.length}
           </button>
-          <button className="btn" onClick={() => onExport('md')} disabled={!advice}>
-            <Download size={14} />
-            导出
-          </button>
+          <div className="relative" ref={exportRef}>
+            <button
+              className="btn"
+              onClick={() => setShowExportMenu((v) => !v)}
+              disabled={!advice}
+              title={outputMode === 'stages' ? '支持导出 Markdown、接续任务或拆分分阶段稿' : '导出多种格式'}
+            >
+              <Download size={14} />
+              导出
+              <ChevronDown size={12} className="opacity-70" />
+            </button>
+            {showExportMenu && (
+              <div
+                className="absolute right-0 z-30 mt-1.5 w-[180px] rounded-xl p-1 shadow-lg"
+                style={{ background: 'var(--bg-card)', border: '1px solid var(--border-strong)' }}
+              >
+                <button
+                  className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] hover:opacity-90"
+                  onClick={() => {
+                    setShowExportMenu(false)
+                    onExport('md')
+                  }}
+                >
+                  导出 Markdown（.md）
+                </button>
+                <button
+                  className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] hover:opacity-90"
+                  onClick={() => {
+                    setShowExportMenu(false)
+                    onExport('handoff')
+                  }}
+                >
+                  导出接续任务稿
+                </button>
+                <button
+                  className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] hover:opacity-90"
+                  onClick={() => {
+                    setShowExportMenu(false)
+                    onExport('stages')
+                  }}
+                >
+                  拆分分阶段稿
+                </button>
+              </div>
+            )}
+          </div>
           <button className="btn" onClick={onContinueRectify} disabled={!advice}>
             <CornerDownRight size={14} />
             作为纠偏底稿
@@ -199,12 +298,44 @@ export default function ResultPanel({
       )}
 
       {/* 正文 */}
-      <div
-        className="rounded-lg p-3"
-        style={{ background: 'var(--bg-input)', border: '1px solid var(--border)' }}
-      >
-        <div className="markdown-body max-h-[520px] overflow-auto">{text || '（模型尚未输出正文）'}</div>
-      </div>
+      {editing ? (
+        <div className="rounded-lg p-3" style={{ background: 'var(--bg-input)', border: '1px solid var(--accent)' }}>
+          <textarea
+            className="textarea !border-0 !bg-transparent !p-1 font-mono text-[13px]"
+            rows={12}
+            value={draftBody}
+            onChange={(e) => setDraftBody(e.target.value)}
+            autoFocus
+          />
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <button className="btn" onClick={() => setEditing(false)}>
+              <X size={13} />
+              取消
+            </button>
+            <button className="btn btn-primary" onClick={saveEdit} disabled={busy || !draftBody.trim()}>
+              <Save size={13} />
+              保存为新版本
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="rounded-lg p-3"
+          style={{ background: 'var(--bg-input)', border: '1px solid var(--border)' }}
+        >
+          <div className="markdown-body max-h-[520px] overflow-auto">{text || '（模型尚未输出正文）'}</div>
+        </div>
+      )}
+
+      {/* 分阶段快捷提示 */}
+      {outputMode === 'stages' && advice && !editing && (
+        <div className="mt-2 flex items-center justify-between rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--accent-bg)', color: 'var(--accent)' }}>
+          <span>当前为分阶段稿，可一键拆成多段并逐段复制。</span>
+          <button className="chip !py-1" onClick={() => onExport('stages')}>
+            拆分分阶段稿
+          </button>
+        </div>
+      )}
 
       {/* 为什么这么改 */}
       {advice?.explanation && (
@@ -241,23 +372,35 @@ export default function ResultPanel({
         </div>
       )}
 
-      {/* 模型提出的追问 */}
-      {aiQuestions.length > 0 && !streaming && (
-        <div className="mt-3">
-          <QuestionCards
-            questions={aiQuestions}
-            onAnswer={onAnswerQuestion}
-            busy={busy}
-            title={`模型想确认（${aiQuestions.length}）`}
-            subtitle="回答后会重新预览并精修"
-          />
-        </div>
-      )}
-
       {/* Diff */}
-      {showDiff && advice && previousBody && (
+      {showDiff && advice && compareTarget.body && (
         <div className="mt-3">
-          <DiffView before={previousBody} after={advice.body} />
+          {versions.length >= 2 && (
+            <div className="mb-2 flex items-center gap-2 text-[12px]" style={{ color: 'var(--text-dim)' }}>
+              <span>对比基准版本：</span>
+              <select
+                className="select !w-auto !py-1 !text-[12px]"
+                value={compareSeq}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setCompareSeq(val === 'prev' ? 'prev' : Number(val))
+                }}
+              >
+                <option value="prev">上一版（默认）</option>
+                {versions.map((v) => (
+                  <option key={v.id} value={v.seq}>
+                    #{v.seq} {v.source_model ? `(${v.source_model})` : ''} · {v.created_at}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <DiffView
+            before={compareTarget.body}
+            after={advice.body}
+            beforeLabel={compareTarget.label}
+            afterLabel="当前正文"
+          />
         </div>
       )}
 

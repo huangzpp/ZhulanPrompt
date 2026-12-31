@@ -97,6 +97,10 @@ export interface PrivacyCheck {
   message: string
   incomplete: boolean
   can_send: boolean
+  private_ip_only?: boolean
+  is_local_provider?: boolean
+  can_override_internal?: boolean
+  privacy_reasons?: string[]
   issue: string | null
 }
 
@@ -104,6 +108,10 @@ export interface PreviewResult {
   can_send: boolean
   privacy: string
   privacy_message: string
+  private_ip_only?: boolean
+  is_local_provider?: boolean
+  can_override_internal?: boolean
+  privacy_reasons?: string[]
   issue: string | null
   sections: { label: string; text: string }[]
   payload: string
@@ -187,6 +195,9 @@ export interface Session {
   created_at: string
   updated_at: string
   preview?: string
+  turn_count?: number
+  version_count?: number
+  has_draft?: boolean
 }
 
 export interface SessionDetail extends Session {
@@ -233,6 +244,19 @@ export interface ProfileVersion {
 export interface ProfileResponse {
   active: ProfileVersion | null
   versions: ProfileVersion[]
+}
+
+export interface BackupImportResult {
+  ok: boolean
+  imported: Record<string, number>
+}
+
+export interface ManualSaveResult {
+  advice: AdviceOut
+  version_seq: number | null
+  saved: boolean
+  lock_check_passed: boolean
+  lock_warnings: string[]
 }
 
 export interface TestResult {

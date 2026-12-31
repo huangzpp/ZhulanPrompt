@@ -9,14 +9,41 @@
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 import httpx
 
 from ..schemas import Protocol
+
+
+def is_local_or_private_endpoint(base_url: str) -> bool:
+    """判断 Provider 的 Base URL 是否指向本地或 RFC1918 内网地址。"""
+    raw = (base_url or "").strip()
+    if not raw:
+        return False
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        return False
+    if not host:
+        return False
+    if host in {"localhost", "host.docker.internal", "127.0.0.1", "::1"}:
+        return True
+    if host.endswith(".local") or host.endswith(".lan") or host.endswith(".internal"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
 
 
 class LLMError(Exception):

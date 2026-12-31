@@ -19,6 +19,7 @@ from app.services import (  # noqa: E402
     evidence,
     export,
     integrity,
+    lock_shield,
     measures,
     modelwriter,
     privacy,
@@ -494,6 +495,55 @@ def run() -> None:
     )
     verify(not measures.missing_measures("500ms", "控制在 500 ms"), "whitespace-insensitive match")
     verify(not measures.missing_measures("3 轮内完成", "3 轮内完成"), "unit outside the measure table is ignored")
+
+    # ---------------------------------------------------------------- 内网 IP 细分与隐私分级放行（P0-1）
+    verify(privacy.is_private_ip_only("排查 192.168.2.252 的 Docker 端口"), "192.168.* recognized as private IP only")
+    verify(privacy.is_private_ip_only("检查 10.0.0.15 和 172.16.8.9 路由"), "10.* and 172.16-31.* recognized as private IP only")
+    verify(not privacy.is_private_ip_only("排查 192.168.2.252，禁止外发"), "private IP with restriction word is not IP-only")
+    verify(not privacy.is_private_ip_only("联系 13800138000，机器 192.168.2.1"), "private IP with phone is not IP-only")
+    verify(not privacy.can_share("排查 192.168.2.252"), "default can_share blocks private IP")
+    verify(privacy.can_share("排查 192.168.2.252", allow_private_ip=True), "local provider allows private IP only")
+    verify(
+        not privacy.can_share("排查 192.168.2.252，这是保密资料", allow_private_ip=True),
+        "allow_private_ip does not bypass non-IP internal terms",
+    )
+    verify(
+        privacy.can_share("排查 192.168.2.252，这是保密资料", allow_internal=True),
+        "explicit allow_internal permits internal_data",
+    )
+    verify(
+        not privacy.can_share("api_key=sk-1234567890abcdef", allow_private_ip=True, allow_internal=True),
+        "credentials are always hard-blocked",
+    )
+    verify("内网 IP 地址" in privacy.reasons("连 192.168.2.252"), "reasons lists private IP")
+    verify("凭据/密钥" in privacy.reasons("password=secret"), "reasons lists credential")
+
+    # ---------------------------------------------------------------- 锁词还原与弱模型直出兜底（P0-2）
+    masked, lmap = lock_shield.mask("必须保留[[书名、作者和阅读进度]]，不要改写。")
+    rep_exact = lock_shield.restore(f"请检查{list(lmap.spans.keys())[0]}。", lmap)
+    verify(rep_exact.passed and "书名、作者和阅读进度" in rep_exact.text, "exact placeholder restore passes")
+
+    rep_loose = lock_shield.restore("请检查<< locked 01 >>。", lmap)
+    verify(rep_loose.passed and "书名、作者和阅读进度" in rep_loose.text, "loose placeholder restore passes")
+
+    rep_verbatim = lock_shield.restore("请检查书名、作者和阅读进度，确保完整。", lmap)
+    verify(
+        rep_verbatim.passed and any("逐字完整出现" in w for w in rep_verbatim.warnings),
+        "weak model verbatim fallback passes with soft warning",
+    )
+
+    rep_missing = lock_shield.restore("请检查书名和作者。", lmap)
+    verify(not rep_missing.passed, "tampered or missing locked span fails")
+
+    # verbatim 含凭据时 prepare 必须硬拦截
+    cred_req = Request("保留[[api_key=sk-1234567890abcdef]]")
+    cred_masked, cred_lmap = lock_shield.mask(cred_req.input)
+    cred_req.locked_spans = list(cred_lmap.spans.values())
+    try:
+        modelwriter.prepare(cred_req, masked_input=cred_masked, allow_private_ip=True, allow_internal=True)
+        verify(False, "credential inside verbatim locked span must be blocked")
+    except modelwriter.ModelError as exc:
+        verify(exc.problem is modelwriter.ModelProblem.PRIVACY, "credential inside verbatim locked span is blocked")
 
 
 if __name__ == "__main__":

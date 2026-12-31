@@ -1,5 +1,7 @@
 import type {
   AdviceOut,
+  BackupImportResult,
+  ManualSaveResult,
   ModelRecord,
   PlanResult,
   PreviewResult,
@@ -81,8 +83,11 @@ export const api = {
     request<{ password_required: boolean; authenticated: boolean }>('/api/v1/auth/status'),
 
   // ---- 隐私与本机整理
-  privacyCheck: (state: WorkbenchState) =>
-    request<PrivacyCheck>('/api/v1/privacy-check', { method: 'POST', ...json(state) }),
+  privacyCheck: (state: WorkbenchState, modelRecordId?: string | null) =>
+    request<PrivacyCheck>('/api/v1/privacy-check', {
+      method: 'POST',
+      ...json({ ...state, model_record_id: modelRecordId || null }),
+    }),
   plan: (sessionId: string, state: WorkbenchState, publish = true) =>
     request<PlanResult>(`/api/v1/sessions/${sessionId}/plan?publish=${publish}`, {
       method: 'POST',
@@ -98,6 +103,17 @@ export const api = {
       `/api/v1/sessions/${sessionId}/use-original`,
       { method: 'POST', ...json(state) },
     ),
+  saveDraft: (sessionId: string, state: WorkbenchState) =>
+    request<{ saved: boolean; reason: string }>(`/api/v1/sessions/${sessionId}/draft`, {
+      method: 'PUT',
+      ...json(state),
+    }),
+
+  manualSave: (sessionId: string, state: WorkbenchState, body: string) =>
+    request<ManualSaveResult>(`/api/v1/sessions/${sessionId}/manual-save`, {
+      method: 'POST',
+      ...json({ ...state, body }),
+    }),
 
   // ---- 预览
   preview: (
@@ -105,6 +121,8 @@ export const api = {
     state: WorkbenchState,
     modelRecordId: string | null,
     include: { material: boolean; preference: boolean; decisions: boolean },
+    customQuestions: QuestionOut[] = [],
+    allowInternal = false,
   ) =>
     request<PreviewResult>(`/api/v1/sessions/${sessionId}/preview`, {
       method: 'POST',
@@ -114,6 +132,8 @@ export const api = {
         include_material: include.material,
         include_preference: include.preference,
         include_decisions: include.decisions,
+        allow_internal: allowInternal,
+        custom_questions: customQuestions,
       }),
     }),
 
@@ -154,7 +174,9 @@ export const api = {
 
   // ---- Provider
   listProviders: () =>
-    request<{ items: Provider[]; encryption_enabled: boolean }>('/api/v1/providers'),
+    request<{ items: Provider[]; encryption_enabled: boolean; encryption_source?: string }>(
+      '/api/v1/providers',
+    ),
   createProvider: (payload: Record<string, unknown>) =>
     request<Provider>('/api/v1/providers', { method: 'POST', ...json(payload) }),
   updateProvider: (id: string, payload: Record<string, unknown>) =>
@@ -185,6 +207,11 @@ export const api = {
     request<ProfileVersion>('/api/v1/profile', { method: 'PUT', ...json({ content_md }) }),
   activateProfile: (version: number) =>
     request<ProfileVersion>(`/api/v1/profile/activate/${version}`, { method: 'POST' }),
+
+  // ---- 整库备份与导入
+  exportBackup: () => request<Record<string, unknown>>('/api/v1/backup/export'),
+  importBackup: (payload: Record<string, unknown>) =>
+    request<BackupImportResult>('/api/v1/backup/import', { method: 'POST', ...json(payload) }),
 }
 
 // ---------------------------------------------------------------- SSE 精修
@@ -201,7 +228,9 @@ export interface RefinePayload extends WorkbenchState {
   include_material: boolean
   include_preference: boolean
   include_decisions: boolean
+  allow_internal?: boolean
   preview_token: string
+  custom_questions?: QuestionOut[]
   override_params?: Record<string, unknown>
 }
 

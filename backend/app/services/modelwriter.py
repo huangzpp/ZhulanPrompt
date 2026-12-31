@@ -188,6 +188,9 @@ def prepare(
     r: Request,
     custom: list[Question] | None = None,
     masked_input: str | None = None,
+    *,
+    allow_private_ip: bool = False,
+    allow_internal: bool = False,
 ) -> Prepared:
     """生成系统指令与用户上下文。
 
@@ -203,7 +206,15 @@ def prepare(
         if r.locked_spans:
             data["verbatim"] = list(r.locked_spans)
     message = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2)
-    if not privacy.can_share(r.content) or not privacy.can_share(message):
+    if not privacy.can_share(
+        r.content,
+        allow_private_ip=allow_private_ip,
+        allow_internal=allow_internal,
+    ) or not privacy.can_share(
+        message,
+        allow_private_ip=allow_private_ip,
+        allow_internal=allow_internal,
+    ):
         raise ModelError(ModelProblem.PRIVACY)
     system = instructions(r)
     if r.locked_spans:

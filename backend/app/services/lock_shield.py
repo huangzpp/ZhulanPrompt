@@ -62,7 +62,9 @@ def restore(output: str, lock_map: LockMap) -> RestoreReport:
     """校验占位符完整性并按原字符还原。
 
     - 占位符全部存在 → 还原，passed=True
-    - 有占位符丢失/变形 → passed=False，warnings 说明具体缺失项；已存在的仍会还原
+    - 有占位符变形 → 强制还原并告警，passed=True
+    - 占位符缺失但原句已逐字完整出现（弱模型从 verbatim 照抄）→ 温和提示并放行，passed=True
+    - 占位符与原句均缺失或被改写 → passed=False，warnings 说明具体缺失项
     """
     warnings: list[str] = []
     restored = output
@@ -76,6 +78,8 @@ def restore(output: str, lock_map: LockMap) -> RestoreReport:
             if loose:
                 warnings.append(f"{ph} 被模型改写为 {loose[0]!r}，已按原句强制还原")
                 restored = restored.replace(loose[0], original)
+            elif original in restored:
+                warnings.append(f"{ph} 未以占位符保留，但原句已逐字完整出现：{original!r}")
             else:
                 warnings.append(f"{ph} 在模型输出中丢失，原句未还原：{original!r}")
             continue

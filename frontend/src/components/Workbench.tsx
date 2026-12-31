@@ -144,12 +144,21 @@ function download(filename: string, text: string) {
 
 interface Props {
   sessionId: string | null
+  clonedSeed?: { nonce: number; state: Partial<WorkbenchState> } | null
+  onClonedSeedConsumed?: () => void
   onSessionCreated: (id: string) => void
   onOpenSettings: () => void
   onChanged: () => void
 }
 
-export default function Workbench({ sessionId, onSessionCreated, onOpenSettings, onChanged }: Props) {
+export default function Workbench({
+  sessionId,
+  clonedSeed,
+  onClonedSeedConsumed,
+  onSessionCreated,
+  onOpenSettings,
+  onChanged,
+}: Props) {
   const models = useAppStore((s) => s.models)
   const selectedModelId = useAppStore((s) => s.selectedModelId)
   const setSelectedModel = useAppStore((s) => s.setSelectedModel)
@@ -171,7 +180,9 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
   const [privacy, setPrivacy] = useState<PrivacyCheck | null>(null)
   const [preview, setPreview] = useState<PreviewResult | null>(null)
   const [include, setInclude] = useState({ material: true, preference: true, decisions: true })
+  const [allowInternal, setAllowInternal] = useState(false)
   const [previewBusy, setPreviewBusy] = useState(false)
+  const [showDiff, setShowDiff] = useState(false)
 
   const [streaming, setStreaming] = useState(false)
   const [streamingRaw, setStreamingRaw] = useState('')
@@ -182,9 +193,13 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
   const [usage, setUsage] = useState<Record<string, number | null>>({})
   const [error, setError] = useState<{ message: string; hint?: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'blocked'>('idle')
+  const [draftNote, setDraftNote] = useState('')
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const lastSavedRef = useRef<string>('')
+  const selfCreatedRef = useRef<string | null>(null)
 
   const usableModels = models.filter((m) => m.is_enabled && m.provider_enabled !== false)
   const selectedModel = usableModels.find((m) => m.id === selectedModelId) || null
@@ -204,6 +219,8 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     setReviewPrompts([])
     setStageParts(null)
     setPreview(null)
+    setAllowInternal(false)
+    setShowDiff(false)
     setStreaming(false)
     setStreamingRaw('')
     setReasoning('')
@@ -212,6 +229,9 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     setLockPassed(true)
     setUsage({})
     setError(null)
+    setDraftStatus('idle')
+    setDraftNote('')
+    lastSavedRef.current = JSON.stringify(DEFAULT_STATE)
   }, [])
 
   // 载入会话
@@ -220,6 +240,11 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     abortRef.current?.abort()
     if (!sessionId) {
       resetAll()
+      return
+    }
+    if (selfCreatedRef.current === sessionId) {
+      // 草稿自动保存刚创建的会话：本地状态就是最新，无需回读覆盖
+      selfCreatedRef.current = null
       return
     }
     ;(async () => {
@@ -235,12 +260,17 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           next.previous = last.previous_ai_output || ''
         }
         setState(next)
+        lastSavedRef.current = JSON.stringify(next)
+        setDraftStatus('idle')
+        setDraftNote('')
         setShowFacts(Boolean(next.facts))
         setShowGuidance(Boolean(next.guidance))
         setIncognito(detail.incognito)
         setVersions(detail.versions || [])
         setPlan(null)
         setPreview(null)
+        setAllowInternal(false)
+        setShowDiff(false)
         setStageParts(null)
         setError(null)
         setStreamingRaw('')
@@ -258,7 +288,17 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
             usage: last.usage || {},
             questions: last.questions || [],
           })
-          setSource(last.stage === 'llm_refine' ? 'refine' : last.stage === 'restore' ? 'restore' : 'local')
+          setSource(
+            last.stage === 'llm_refine'
+              ? 'refine'
+              : last.stage === 'restore'
+                ? 'restore'
+                : last.stage === 'manual_edit'
+                  ? 'manual'
+                  : last.stage === 'use_original'
+                    ? 'original'
+                    : 'local',
+          )
           const before = detail.versions?.[1]
           setPreviousBody(before?.body || '')
         } else {
@@ -291,16 +331,64 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     }
   }, [sessionId, resetAll, push])
 
+  // 从历史条目「作为新需求」克隆种子状态
+  useEffect(() => {
+    if (!clonedSeed) return
+    const next: WorkbenchState = { ...DEFAULT_STATE, ...clonedSeed.state }
+    resetAll()
+    setState(next)
+    setShowGuidance(Boolean(next.guidance))
+    onClonedSeedConsumed?.()
+    textareaRef.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clonedSeed?.nonce])
+
   // 输入时实时隐私评估（不写历史、不外发）
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void api
-        .privacyCheck(state)
+        .privacyCheck(state, selectedModelId)
         .then(setPrivacy)
         .catch(() => setPrivacy(null))
     }, 500)
     return () => window.clearTimeout(timer)
-  }, [state])
+  }, [state, selectedModelId])
+
+  // 草稿自动保存：停笔 1.2 秒后写入，刷新或误关页面不丢内容
+  useEffect(() => {
+    if (streaming || incognito) return
+    const serialized = JSON.stringify(state)
+    if (serialized === lastSavedRef.current) return
+    const hasContent = Boolean(
+      state.input.trim() || state.facts.trim() || state.previous.trim() || state.correction.trim(),
+    )
+    // 还没有会话时只在有内容时建记录，避免空草稿刷屏
+    if (!sessionId && !hasContent) return
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          setDraftStatus('saving')
+          const sid = await ensureSession()
+          const res = await api.saveDraft(sid, state)
+          lastSavedRef.current = serialized
+          if (res.saved) {
+            setDraftStatus('saved')
+            setDraftNote('')
+            onChanged()
+          } else {
+            setDraftStatus('blocked')
+            setDraftNote(res.reason)
+          }
+        } catch {
+          setDraftStatus('idle')
+        }
+      })()
+    }, 1200)
+    return () => window.clearTimeout(timer)
+    // ensureSession / onChanged 每次渲染都会变，这里只关心内容与会话本身
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, sessionId, incognito, streaming])
 
   const ensureSession = async (): Promise<string> => {
     if (sessionId) return sessionId
@@ -315,6 +403,7 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
       mode: state.kind === 'repair' ? 'rectify' : 'clarify',
       incognito,
     })
+    selfCreatedRef.current = created.id
     onSessionCreated(created.id)
     return created.id
   }
@@ -396,7 +485,10 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     }
   }
 
-  const openPreview = async (nextInclude = include) => {
+  // 模型提出的追问（ai.*）：随预览/精修一起回传，保证答案带着问题文本
+  const aiQuestions = (advice?.questions || []).filter((q) => q.id.startsWith('ai.'))
+
+  const openPreview = async (nextInclude = include, nextAllowInternal = allowInternal) => {
     if (!state.input.trim()) {
       push('先写下你的需求，再做模型精修', 'info')
       textareaRef.current?.focus()
@@ -411,7 +503,14 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     setError(null)
     try {
       const sid = await ensureSession()
-      const result = await api.preview(sid, state, selectedModel.id, nextInclude)
+      const result = await api.preview(
+        sid,
+        state,
+        selectedModel.id,
+        nextInclude,
+        aiQuestions,
+        nextAllowInternal,
+      )
       setPreview(result)
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : '生成预览失败' })
@@ -425,7 +524,35 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     if (!preview || !sessionId) return
     setPreviewBusy(true)
     try {
-      const result = await api.preview(sessionId, state, selectedModel?.id ?? null, next)
+      const result = await api.preview(
+        sessionId,
+        state,
+        selectedModel?.id ?? null,
+        next,
+        aiQuestions,
+        allowInternal,
+      )
+      setPreview(result)
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : '更新预览失败' })
+    } finally {
+      setPreviewBusy(false)
+    }
+  }
+
+  const changeAllowInternal = async (next: boolean) => {
+    setAllowInternal(next)
+    if (!preview || !sessionId) return
+    setPreviewBusy(true)
+    try {
+      const result = await api.preview(
+        sessionId,
+        state,
+        selectedModel?.id ?? null,
+        include,
+        aiQuestions,
+        next,
+      )
       setPreview(result)
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : '更新预览失败' })
@@ -436,6 +563,7 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
 
   const confirmRefine = async () => {
     if (!preview || !selectedModel || !sessionId) return
+    const usedAllowInternal = allowInternal
     setPreview(null)
     setError(null)
     setStreaming(true)
@@ -459,7 +587,9 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           include_material: include.material,
           include_preference: include.preference,
           include_decisions: include.decisions,
+          allow_internal: usedAllowInternal,
           preview_token: preview.token,
+          custom_questions: aiQuestions,
         },
         (ev) => {
           if (ev.type === 'meta') setMeta(ev.data)
@@ -567,20 +697,127 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
     textareaRef.current?.focus()
   }
 
+  const manualSave = async (body: string) => {
+    setBusy(true)
+    try {
+      const sid = await ensureSession()
+      const result = await api.manualSave(sid, state, body)
+      setPreviousBody(advice?.body || '')
+      setAdvice(result.advice)
+      setSource('manual')
+      setWarnings(result.lock_warnings || [])
+      setLockPassed(result.lock_check_passed)
+      const list = await api.listVersions(sid)
+      setVersions(list.items)
+      onChanged()
+      push(result.lock_check_passed ? '已保存微调版本' : '已保存，但有锁词未完整保留', result.lock_check_passed ? 'success' : 'info')
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : '保存微调失败' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const acceptAllRecommended = async (targets: QuestionOut[]) => {
+    if (!targets.length) return
+    setBusy(true)
+    try {
+      const sid = await ensureSession()
+      let currentState = state
+      let latestPlan: PlanResult | null = null
+      for (const q of targets) {
+        if (!q.recommended || !q.recommended_option) continue
+        if (q.id.startsWith('ai.')) {
+          currentState = {
+            ...currentState,
+            decisions: { ...currentState.decisions, [q.id]: q.recommended_option },
+            skipped: currentState.skipped.filter((id) => id !== q.id),
+          }
+          continue
+        }
+        const res = await api.answer(sid, currentState, q, q.recommended_option)
+        latestPlan = res
+        const decisions: Record<string, string> = {}
+        const skipped: string[] = []
+        for (const item of res.questions) {
+          if (item.answered) decisions[item.id] = item.answered
+          if (item.skipped) skipped.push(item.id)
+        }
+        currentState = { ...currentState, decisions, skipped }
+      }
+      setState(currentState)
+      if (latestPlan) applyPlan(latestPlan)
+      const list = await api.listVersions(sid)
+      setVersions(list.items)
+      onChanged()
+      push(`已按推荐填选 ${targets.length} 项`, 'success')
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : '批量填选失败' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const toggleIncognito = async () => {
     if (!sessionId) {
-      setIncognito((v) => !v)
+      setIncognito((v) => {
+        const next = !v
+        if (next) {
+          setDraftStatus('idle')
+          setDraftNote('')
+        }
+        return next
+      })
       return
     }
     try {
       const updated = await api.updateSession(sessionId, { incognito: !incognito })
       setIncognito(updated.incognito)
+      if (updated.incognito) {
+        setDraftStatus('idle')
+        setDraftNote('')
+      }
       push(updated.incognito ? '已开启无痕：本次不写历史' : '已关闭无痕', 'info')
       onChanged()
     } catch (err) {
       push(err instanceof Error ? err.message : '切换失败', 'error')
     }
   }
+
+  // 全局工作台快捷键：Shift+⌘+Enter 预览、Shift+⌘+C 复制正文、Shift+⌘+D 看改动、Esc 停止/关闭
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      if (e.key === 'Escape') {
+        if (preview) {
+          e.preventDefault()
+          setPreview(null)
+        } else if (streaming) {
+          e.preventDefault()
+          abortRef.current?.abort()
+        }
+        return
+      }
+      if (mod && e.shiftKey && e.key === 'Enter') {
+        e.preventDefault()
+        void openPreview()
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
+        const sel = window.getSelection()?.toString() || ''
+        if (!sel && advice?.body) {
+          e.preventDefault()
+          void navigator.clipboard.writeText(advice.body)
+          push('已复制产物正文', 'success')
+        }
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'd') {
+        if (advice && (previousBody || versions.length >= 2)) {
+          e.preventDefault()
+          setShowDiff((v) => !v)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   const lockSelection = () => {
     const el = textareaRef.current
@@ -610,9 +847,12 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
 
   const localQuestions = (plan?.questions || []).filter((q) => !q.id.startsWith('ai.'))
   const outstanding = localQuestions.filter((q) => plan?.outstanding.includes(q.id))
+  const showAiQuestions = aiQuestions.length > 0 && !streaming
 
   return (
-    <div className="mx-auto w-full max-w-[980px] px-6 pt-8 pb-20">
+    <div className="mx-auto w-full max-w-[1400px] px-6 pt-8 pb-20">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+      <div className="min-w-0 lg:col-start-1 lg:row-start-1">
       <div className="mb-6">
         <h1 className="text-[30px] font-semibold tracking-tight">今天想让 AI 帮你做什么？</h1>
         <p className="mt-1 text-[14px]" style={{ color: 'var(--text-dim)' }}>
@@ -639,14 +879,23 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           </button>
         </div>
 
-        <button
-          className={`chip ${incognito ? 'chip-active' : ''}`}
-          onClick={() => void toggleIncognito()}
-          title="无痕：本次不写入历史"
-        >
-          {incognito ? <EyeOff size={13} /> : <Eye size={13} />}
-          {incognito ? '无痕中' : '本机历史'}
-        </button>
+        <div className="flex items-center gap-2">
+          {draftStatus !== 'idle' && (
+            <span className="text-[12px]" style={{ color: 'var(--text-faint)' }}>
+              {draftStatus === 'saving' && '草稿保存中…'}
+              {draftStatus === 'saved' && '草稿已保存'}
+              {draftStatus === 'blocked' && (draftNote || '草稿未保存')}
+            </span>
+          )}
+          <button
+            className={`chip ${incognito ? 'chip-active' : ''}`}
+            onClick={() => void toggleIncognito()}
+            title="无痕：本次不写入历史"
+          >
+            {incognito ? <EyeOff size={13} /> : <Eye size={13} />}
+            {incognito ? '无痕中' : '本机历史'}
+          </button>
+        </div>
       </div>
 
       {/* 隐私提示 */}
@@ -654,13 +903,26 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
         <div
           className="mb-3 rounded-lg p-3 text-[13px]"
           style={{
-            background: privacy.privacy === 'credential' ? 'var(--danger-bg)' : 'var(--warn-bg)',
-            color: privacy.privacy === 'credential' ? 'var(--danger)' : 'var(--warn)',
+            background:
+              privacy.privacy === 'credential'
+                ? 'var(--danger-bg)'
+                : privacy.private_ip_only && privacy.is_local_provider
+                  ? 'var(--accent-bg)'
+                  : 'var(--warn-bg)',
+            color:
+              privacy.privacy === 'credential'
+                ? 'var(--danger)'
+                : privacy.private_ip_only && privacy.is_local_provider
+                  ? 'var(--accent)'
+                  : 'var(--warn)',
           }}
         >
-          <div className="flex items-center gap-1.5 font-medium">
+          <div className="flex flex-wrap items-center gap-1.5 font-medium">
             <AlertTriangle size={14} />
             {privacy.message}
+            {privacy.privacy_reasons && privacy.privacy_reasons.length > 0 && (
+              <span className="text-[12px] opacity-85">（{privacy.privacy_reasons.join('、')}）</span>
+            )}
           </div>
         </div>
       )}
@@ -880,7 +1142,36 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           {error.hint && <div className="mt-1 opacity-90">{error.hint}</div>}
         </div>
       )}
+      </div>
 
+      {/* 模型提出的追问：宽屏在右侧栏，窄屏落在输入区之后、产物之前（不压最底下） */}
+      {showAiQuestions && (
+        <aside className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:sticky lg:top-6 lg:self-start">
+          <div className="card p-4">
+            <QuestionCards
+              questions={aiQuestions}
+              onAnswer={(q, v) => void answerQuestion(q, v)}
+              onAcceptRecommended={(qs) => void acceptAllRecommended(qs)}
+              busy={busy}
+              title={`模型想确认（${aiQuestions.length}）`}
+              subtitle="选完重新预览再精修"
+              decisions={state.decisions}
+              skipped={state.skipped}
+              compact
+            />
+            <button
+              className="btn btn-primary mt-3 w-full justify-center"
+              onClick={() => void openPreview()}
+              disabled={!state.input.trim() || previewBusy || busy}
+            >
+              {previewBusy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              带着选择重新预览
+            </button>
+          </div>
+        </aside>
+      )}
+
+      <div className="min-w-0 lg:col-start-1 lg:row-start-2">
       <div className="mt-5 space-y-4">
         {/* 本机扫描 */}
         {plan && (plan.locked_spans.length > 0 || plan.constraints.length > 0 || plan.numerics.length > 0) && (
@@ -949,9 +1240,12 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           <QuestionCards
             questions={outstanding}
             onAnswer={(q, v) => void answerQuestion(q, v)}
+            onAcceptRecommended={(qs) => void acceptAllRecommended(qs)}
             busy={busy}
             title={`先确认这几项（${outstanding.length}）`}
             subtitle="只问会改变结果、且必须由你决定的事"
+            decisions={state.decisions}
+            skipped={state.skipped}
           />
         )}
 
@@ -960,6 +1254,7 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           <ResultPanel
             advice={advice}
             source={source}
+            outputMode={state.output}
             streaming={streaming}
             streamingText={extractBody(streamingRaw)}
             reasoningText={reasoning}
@@ -971,11 +1266,13 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
             previousBody={previousBody}
             reviewPrompts={reviewPrompts}
             busy={busy}
+            showDiffExternal={showDiff}
+            onToggleDiffExternal={setShowDiff}
             onUseOriginal={() => void useOriginal()}
+            onManualSave={(body) => void manualSave(body)}
             onRestore={(seq) => void restore(seq)}
             onExport={(f) => void exportSession(f)}
             onContinueRectify={continueAsRectify}
-            onAnswerQuestion={(q, v) => void answerQuestion(q, v)}
           />
         )}
 
@@ -1012,14 +1309,21 @@ export default function Workbench({ sessionId, onSessionCreated, onOpenSettings,
           </div>
         )}
       </div>
+      </div>
+      </div>
 
       {preview && (
         <PreviewModal
           preview={preview}
           include={include}
+          allowInternal={allowInternal}
           onChangeInclude={(next) => void changeInclude(next)}
+          onChangeAllowInternal={(next) => void changeAllowInternal(next)}
           onConfirm={() => void confirmRefine()}
-          onClose={() => setPreview(null)}
+          onClose={() => {
+            setPreview(null)
+            setAllowInternal(false)
+          }}
           busy={streaming}
           refreshing={previewBusy}
         />

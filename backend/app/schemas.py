@@ -82,17 +82,33 @@ class PlanResult(BaseModel):
     elapsed_ms: float = 0.0
 
 
+class CustomQuestion(BaseModel):
+    """模型提出的追问（ai.*）：随预览/精修一起回传，保证答案带着问题文本。"""
+
+    id: str
+    text: str
+    options: list[str] = []
+    reason: str = ""
+    prerequisite: str | None = None
+
+
 class PreviewRequest(WorkbenchState):
     model_record_id: str | None = None
     include_material: bool = True
     include_preference: bool = True
     include_decisions: bool = True
+    allow_internal: bool = False
+    custom_questions: list[CustomQuestion] = []
 
 
 class PreviewResult(BaseModel):
     can_send: bool
     privacy: str
     privacy_message: str = ""
+    private_ip_only: bool = False
+    is_local_provider: bool = False
+    can_override_internal: bool = False
+    privacy_reasons: list[str] = []
     issue: str | None = None
     sections: list[dict[str, str]] = []
     payload: str = ""
@@ -109,7 +125,21 @@ class RefineStateRequest(WorkbenchState):
     include_material: bool = True
     include_preference: bool = True
     include_decisions: bool = True
+    allow_internal: bool = False
     preview_token: str = ""
+    override_params: dict[str, Any] = {}
+    custom_questions: list[CustomQuestion] = []
+
+
+class ManualSaveRequest(WorkbenchState):
+    body: str
+
+
+class ClarifyApiRequest(WorkbenchState):
+    mode: Literal["local", "refine"] = "local"
+    model_record_id: str | None = None
+    allow_internal: bool = False
+    stream: bool = False
     override_params: dict[str, Any] = {}
 
 

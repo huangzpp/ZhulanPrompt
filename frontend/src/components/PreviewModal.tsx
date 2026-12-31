@@ -5,7 +5,9 @@ import type { PreviewResult } from '../types'
 interface Props {
   preview: PreviewResult
   include: { material: boolean; preference: boolean; decisions: boolean }
+  allowInternal: boolean
   onChangeInclude: (next: { material: boolean; preference: boolean; decisions: boolean }) => void
+  onChangeAllowInternal: (next: boolean) => void
   onConfirm: () => void
   onClose: () => void
   busy: boolean
@@ -15,7 +17,9 @@ interface Props {
 export default function PreviewModal({
   preview,
   include,
+  allowInternal,
   onChangeInclude,
+  onChangeAllowInternal,
   onConfirm,
   onClose,
   busy,
@@ -26,6 +30,17 @@ export default function PreviewModal({
   const toggle = (key: keyof typeof include) => {
     onChangeInclude({ ...include, [key]: !include[key] })
   }
+
+  const isLocalIpAutoPass =
+    preview.privacy === 'internal_data' &&
+    Boolean(preview.private_ip_only) &&
+    Boolean(preview.is_local_provider) &&
+    preview.can_send
+
+  const showInternalOverride =
+    preview.privacy === 'internal_data' &&
+    Boolean(preview.can_override_internal) &&
+    !isLocalIpAutoPass
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -61,8 +76,46 @@ export default function PreviewModal({
             {refreshing && <span style={{ color: 'var(--text-faint)' }}>更新中…</span>}
           </div>
 
+          {/* 本地/内网模型命中内网 IP 温和提示 */}
+          {isLocalIpAutoPass && (
+            <div
+              className="mb-3 rounded-lg p-3 text-[13px]"
+              style={{ background: 'var(--accent-bg)', color: 'var(--accent)' }}
+            >
+              <div className="font-medium">含内网 IP，已按本地/内网模型自动放行</div>
+              <div className="mt-0.5 text-[12px] opacity-90">{preview.privacy_message}</div>
+            </div>
+          )}
+
+          {/* 内部/敏感提示：允许用户二次确认放行 */}
+          {showInternalOverride && (
+            <div
+              className="mb-3 rounded-lg p-3 text-[13px]"
+              style={{ background: 'var(--warn-bg)', color: 'var(--warn)' }}
+            >
+              <div className="flex items-center gap-1.5 font-medium">
+                <AlertTriangle size={14} />
+                检测到可能包含内部或敏感信息
+              </div>
+              {preview.privacy_reasons && preview.privacy_reasons.length > 0 && (
+                <div className="mt-1 text-[12px]">
+                  命中原因：{preview.privacy_reasons.join('、')}
+                </div>
+              )}
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12.5px]">
+                <input
+                  type="checkbox"
+                  checked={allowInternal}
+                  onChange={(e) => onChangeAllowInternal(e.target.checked)}
+                  disabled={busy || refreshing}
+                />
+                <span>已知晓包含内部/敏感信息，仍继续发送给该模型</span>
+              </label>
+            </div>
+          )}
+
           {/* 不可发送的原因 */}
-          {!preview.can_send && (
+          {!preview.can_send && !showInternalOverride && (
             <div
               className="mb-3 rounded-lg p-3 text-[13px]"
               style={{ background: 'var(--danger-bg)', color: 'var(--danger)' }}
@@ -72,6 +125,11 @@ export default function PreviewModal({
                 现在不能发送
               </div>
               <div className="mt-1">{preview.issue || preview.privacy_message}</div>
+              {preview.privacy_reasons && preview.privacy_reasons.length > 0 && (
+                <div className="mt-1 text-[12px] opacity-90">
+                  命中原因：{preview.privacy_reasons.join('、')}
+                </div>
+              )}
             </div>
           )}
 

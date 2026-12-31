@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from .config import settings
 from .db import init_db
 from .routers import clarify, profile, providers
+from .services import crypto
+
+logger = logging.getLogger("clarify")
 
 _STATIC_CANDIDATES = [
     settings.static_dir if str(settings.static_dir) else None,
@@ -32,6 +36,13 @@ def _resolve_static_dir() -> Path | None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
+    source = crypto.encryption_source()
+    source_desc = {
+        "env": "环境变量 SECRET_KEY",
+        "auto_file": f"数据目录自动密钥文件 ({settings.db_path.parent / '.secret_key'})",
+        "none": "未启用（降级明文）",
+    }.get(source, source)
+    logger.info("静态加密密钥来源：%s", source_desc)
     yield
 
 
